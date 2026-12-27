@@ -426,7 +426,8 @@ public final class ExplorerViewController: NSViewController {
                         if self.renaming == nil { self.found = list; self.arrange() }
                     }
                 }
-                let options: FileManager.DirectoryEnumerationOptions = (hidden ? [] : [.skipsHiddenFiles]).union([.skipsPackageDescendants, .producesRelativePathURLs])
+                var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants, .producesRelativePathURLs]
+                if !hidden { options.insert(.skipsHiddenFiles) }
                 let walk = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: options)
                 while !stop, hits.count < 5000 {
                     guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
