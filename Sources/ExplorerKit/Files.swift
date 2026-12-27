@@ -32,11 +32,13 @@ enum Files {
     static func parent(_ url: URL) -> URL { clean(url.deletingLastPathComponent()) }
 
     static func list(_ dir: URL) throws -> [FileItem] {
-        try FileManager.default.contentsOfDirectory(atPath: dir.path).map { item(child(dir, $0)) }
+        // Asking for all details at once matters on network shares.
+        try FileManager.default.contentsOfDirectory(at: dir.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys))
+            .map { item(child(dir, $0.lastPathComponent), known: $0) }
     }
 
-    static func item(_ url: URL) -> FileItem {
-        let own = try? url.resourceValues(forKeys: keys)
+    static func item(_ url: URL, known: URL? = nil) -> FileItem {
+        let own = try? (known ?? url).resourceValues(forKeys: keys)
         let isLink = own?.isSymbolicLink ?? false
         // A link shows what it points to, as in Windows; a broken one shows itself.
         let target = isLink ? (try? url.resolvingSymlinksInPath().resourceValues(forKeys: keys)) ?? own : own

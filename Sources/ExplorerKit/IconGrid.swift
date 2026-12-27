@@ -23,16 +23,16 @@ final class IconGrid: NSCollectionView {
     }
 }
 
-private final class IconBack: NSView {
+final class IconBack: NSView, Hovers {
     var isSelected = false { didSet { needsDisplay = true } }
     var isTarget = false { didSet { needsDisplay = true } }
-    private var isOver = false { didSet { needsDisplay = true } }
+    var isOver = false { didSet { if isOver != oldValue { needsDisplay = true } } }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
-    override func mouseEntered(with event: NSEvent) { isOver = true }
+    override func mouseEntered(with event: NSEvent) { pointerCame() }
     override func mouseExited(with event: NSEvent) { isOver = false }
     override func draw(_ dirtyRect: NSRect) {
         guard isSelected || isTarget || isOver else { return }
@@ -62,7 +62,7 @@ final class IconItem: NSCollectionViewItem {
     }
     override var isSelected: Bool { didSet { (view as? IconBack)?.isSelected = isSelected } }
     override var highlightState: NSCollectionViewItem.HighlightState { didSet { (view as? IconBack)?.isTarget = highlightState == .asDropTarget } }
-    override func prepareForReuse() { super.prepareForReuse(); stop() }
+    override func prepareForReuse() { super.prepareForReuse(); stop(); (view as? IconBack)?.isOver = false }
     private func stop() { if let r = request { QLThumbnailGenerator.shared.cancel(r) }; request = nil; url = nil }
 
     func show(_ item: FileItem, size side: CGFloat, dimmed: Bool) {
