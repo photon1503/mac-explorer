@@ -121,6 +121,14 @@ jobs:
           front=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'); echo "REAL frontmost: $front"; [ "$front" = SimpleExplorer ]
           item='menu item "Start at Login" of menu 1 of menu bar item 2 of menu bar 1'
           say "click $item" || true; sleep 2; echo "REAL login item: $(say "get value of attribute \"AXMenuItemMarkChar\" of $item" || true)"; screencapture -x app/real-login.png
+      - name: A real large copy
+        run: |
+          say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
+          hdiutil create -quiet -size 3g -type SPARSE -fs HFS+ -volname Target -attach /tmp/target; mkdir /tmp/large; dd if=/dev/urandom of=/tmp/large/film.mov bs=8m count=250 2>/dev/null
+          say 'keystroke "l" using command down'; say 'keystroke "/tmp/large"'; say 'key code 36'; sleep 2; say 'keystroke "a" using command down'; say 'keystroke "c" using command down'
+          say 'keystroke "l" using command down'; say 'keystroke "/Volumes/Target"'; say 'key code 36'; sleep 2; say 'keystroke "v" using command down'
+          for i in 1 2 3 4 5 6; do sleep 0.4; screencapture -x app/real-copy-$i.png; done; for i in $(seq 40); do cmp -s /tmp/large/film.mov /Volumes/Target/film.mov && break; sleep 1; done
+          cmp /tmp/large/film.mov /Volumes/Target/film.mov && echo "REAL copied 2 GB: $(ls /Volumes/Target)"; sleep 1; screencapture -x app/real-copied.png
       - name: Signed updates only
         run: |
           pkill -x SimpleExplorer; sleep 1

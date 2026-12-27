@@ -82,7 +82,7 @@ final class Transfers: NSObject {
 final class TransferRow: NSView {
     let job: TransferJob
     let title = NSTextField(labelWithString: ""), percent = NSTextField(labelWithString: ""), name = NSTextField(labelWithString: ""), speed = NSTextField(labelWithString: "")
-    let bar = NSProgressIndicator(), cancel = NSButton(title: "Cancel", target: nil, action: nil)
+    let bar = CopyBar(), cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private var last: (at: Date, done: Int64)?, rate = 0.0
 
     init(_ job: TransferJob) {
@@ -91,7 +91,6 @@ final class TransferRow: NSView {
         title.stringValue = job.title; title.font = .systemFont(ofSize: 13); title.lineBreakMode = .byTruncatingMiddle
         percent.font = .systemFont(ofSize: 18); percent.stringValue = "Calculating…"
         for l in [name, speed] { l.font = .systemFont(ofSize: 11); l.textColor = Theme.dim; l.lineBreakMode = .byTruncatingMiddle }
-        bar.isIndeterminate = true; bar.style = .bar; bar.minValue = 0; bar.maxValue = 1; bar.startAnimation(nil)
         cancel.target = self; cancel.action = #selector(stop); cancel.controlSize = .small; cancel.font = .systemFont(ofSize: 11)
         bar.setAccessibilityLabel(job.title)
         for v in [title, percent, bar, cancel, name, speed] {
@@ -103,7 +102,7 @@ final class TransferRow: NSView {
             title.topAnchor.constraint(equalTo: topAnchor, constant: 12), title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18), title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -18),
             percent.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2), percent.leadingAnchor.constraint(equalTo: title.leadingAnchor),
             cancel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18), cancel.centerYAnchor.constraint(equalTo: percent.centerYAnchor), percent.trailingAnchor.constraint(lessThanOrEqualTo: cancel.leadingAnchor, constant: -8),
-            bar.topAnchor.constraint(equalTo: percent.bottomAnchor, constant: 6), bar.leadingAnchor.constraint(equalTo: title.leadingAnchor), bar.trailingAnchor.constraint(equalTo: cancel.trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 14), bar.topAnchor.constraint(equalTo: percent.bottomAnchor, constant: 6), bar.leadingAnchor.constraint(equalTo: title.leadingAnchor), bar.trailingAnchor.constraint(equalTo: cancel.trailingAnchor),
             name.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 6), name.leadingAnchor.constraint(equalTo: title.leadingAnchor), name.trailingAnchor.constraint(lessThanOrEqualTo: cancel.trailingAnchor),
             speed.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 2), speed.leadingAnchor.constraint(equalTo: title.leadingAnchor), speed.trailingAnchor.constraint(lessThanOrEqualTo: cancel.trailingAnchor),
             speed.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
@@ -124,7 +123,7 @@ final class TransferRow: NSView {
         if rate > 1000 { words.append(Self.size(Int64(rate)) + "/s") }
         if let total = s.total, total > 0 {
             let part = min(1, Double(s.done) / Double(total))
-            bar.stopAnimation(nil); bar.isIndeterminate = false; bar.doubleValue = part; percent.stringValue = "\(Int(part * 100))% complete"
+            bar.part = part; percent.stringValue = "\(Int(part * 100))% complete"
             if rate > 1000, now.timeIntervalSince(job.started) > 2, total > s.done { words.append(Self.left(Double(total - s.done) / rate)) }
         }
         speed.stringValue = words.joined(separator: "  ·  ")
@@ -136,4 +135,16 @@ final class TransferRow: NSView {
         return m < 60 ? "about \(m) minute\(m == 1 ? "" : "s") left" : "about \(m / 60) h \(m % 60) min left"
     }
     override func draw(_ dirtyRect: NSRect) { Theme.line.setFill(); NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill() }
+}
+
+/// The green bar of Windows 10. Empty until the size is known.
+final class CopyBar: NSView {
+    var part: Double? { didSet { needsDisplay = true; setAccessibilityValue(part) } }
+    override init(frame: NSRect) { super.init(frame: frame); setAccessibilityElement(true); setAccessibilityRole(.progressIndicator); setAccessibilityMinValue(0); setAccessibilityMaxValue(1) }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.pair(0xE6E6E6, 0x333333).setFill(); bounds.fill()
+        NSColor.pair(0x06B025, 0x26A641).setFill(); NSRect(x: 0, y: 0, width: bounds.width * CGFloat(part ?? 0), height: bounds.height).fill()
+        Theme.box.setStroke(); NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+    }
 }

@@ -416,7 +416,7 @@ public final class ExplorerViewController: NSViewController {
         guard second == nil else { return }
         let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
         v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
-        second = v; addChild(v); pairReady = false; filterWidth.constant = 84; spare.forEach { $0.isHidden = true }; pathBar.isShort = true; v.pathBar.isShort = true
+        second = v; addChild(v); pairReady = false; filterWidth.constant = 84; spare.forEach { $0.isHidden = true }; pathBar.isShort = true; v.pathBar.isShort = true; showPlaceholder()
         pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
     }
     private func placeSides() {
@@ -436,7 +436,7 @@ public final class ExplorerViewController: NSViewController {
         if v.renaming != nil { view.window?.makeFirstResponder(nil) }
         secondActive = false; second = nil; v.lead = nil
         v.view.removeFromSuperview(); v.removeFromParent()
-        filterWidth.constant = 200; spare.forEach { $0.isHidden = false }; pathBar.isShort = false; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
+        filterWidth.constant = 200; spare.forEach { $0.isHidden = false }; pathBar.isShort = false; showPlaceholder(); pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
     }
     private func focusMoved(_ r: NSResponder?) {
         guard let s = second, let v = r as? NSView else { return }
@@ -500,7 +500,7 @@ public final class ExplorerViewController: NSViewController {
         loadId += 1
         let id = loadId, dir = folder
         if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
-        filter.placeholderString = "Search \(dir.path == "/" ? "this disk" : dir.lastPathComponent)"
+        showPlaceholder()
         showTitle()
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
         watch(dir); update()
@@ -518,6 +518,7 @@ public final class ExplorerViewController: NSViewController {
             }
         }
     }
+    private func showPlaceholder() { filter.placeholderString = pathBar.isShort ? "Find" : "Search \(folder.path == "/" ? "this disk" : folder.lastPathComponent)" }
     /// The whole path, and what stands before it.
     private(set) var tabTitle = "", tabIcon: NSImage?
     var onTitle: () -> Void = {}

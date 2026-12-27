@@ -370,11 +370,11 @@ final class WindowTests: TempCase {
         let t = Transfers.shared, was = t.patience; t.patience = 0; defer { t.patience = was }
         let gate = DispatchSemaphore(value: 0), j = TransferJob("Copying “Holiday videos” to “Backup”", verb: "Copying", count: 3); var done = 0
         t.start(j, [], { j in j.setTotal(4_000_000_000); j.begin(2, "beach.mov"); for _ in 0..<12 { j.finish(110_000_000); usleep(200_000) }; gate.wait(); return Operations.Outcome() }, done: { _ in done += 1 })
-        wait("window") { t.window?.isVisible == true && t.rows.first?.bar.isIndeterminate == false }
+        wait("window") { t.window?.isVisible == true && t.rows.first?.bar.part != nil }
         // Everything else goes on meanwhile, in the same tab too.
         XCTAssertTrue(vc.canWrite); vc.transfer([at("Documents/notes.txt")], to: at("Downloads"), move: false); wait { self.text("Downloads/notes.txt") == "x" }; wait { t.rows.count == 1 }
         settle(2.6); let row = try XCTUnwrap(t.rows.first); print("REAL copy window:", row.percent.stringValue, row.speed.stringValue, "|", row.name.stringValue, "|", vc.status.stringValue)
-        XCTAssertTrue(row.percent.stringValue.hasSuffix("% complete")); XCTAssertTrue(row.speed.stringValue.contains("/s")); XCTAssertTrue(row.speed.stringValue.contains("left")); XCTAssertTrue(vc.status.stringValue.contains("Copying… "))
+        XCTAssertTrue(row.percent.stringValue.hasSuffix("% complete")); XCTAssertEqual(row.bar.part ?? 0, 0.33, accuracy: 0.01); XCTAssertTrue(row.speed.stringValue.contains("/s")); XCTAssertTrue(row.speed.stringValue.contains("left")); XCTAssertTrue(vc.status.stringValue.contains("Copying… "))
         let old = window; window = t.window; window.appearance = NSAppearance(named: .aqua); picture("copy-window"); window = old
         row.cancel.performClick(nil); XCTAssertTrue(j.isCancelled); XCTAssertEqual(row.percent.stringValue, "Cancelling…"); gate.signal()
         wait { done == 1 && !t.isActive }; XCTAssertNil(t.window); XCTAssertFalse(vc.status.stringValue.contains("Copying"))
