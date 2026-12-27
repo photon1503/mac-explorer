@@ -714,7 +714,7 @@ public final class ExplorerViewController: NSViewController {
         var text = count(items.count) + (away > 0 ? " (\(away) not shown)" : "")
         if !s.isEmpty {
             text += "     \(count(s.count)) selected"
-            let size = s.compactMap(\.size).reduce(0, +)
+            let size = s.compactMap(\.size).reduce(0, &+)
             if size > 0 { text += "     " + Self.size(size) }
         }
         if searching { text += "     Searching…" }

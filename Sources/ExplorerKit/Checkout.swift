@@ -9,9 +9,11 @@ final class Checkout {
         /// As it was when it came or last went back.
         var size: Int64?, modified: Date?, stamp: String, seen: String
         var isOpen = false, isSending = false
+        /// Changed here and not on the server yet.
+        var unsent = false
         init(_ i: FileItem, _ u: URL) { item = i; local = u; size = i.size; modified = i.modified; stamp = Checkout.stamp(u); seen = stamp }
     }
-    private var all: [String: Entry] = [:], coming: [String: [(Result<URL, Error>) -> Void]] = [:], timer: Timer?, number = 0
+    private var all: [String: Entry] = [:], older: [Entry] = [], waiting: [() -> Void] = [], coming: [String: [(Result<URL, Error>) -> Void]] = [:], timer: Timer?, number = 0
     private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 2; q.qualityOfService = .userInitiated; return q }()
     private lazy var root: URL = {
         // What is left of earlier days goes; nothing newer, which may still be open somewhere.
@@ -30,7 +32,7 @@ final class Checkout {
     }
     var fail: (String, Error, URL) -> Void = { name, error, local in
         let a = NSAlert(); a.messageText = "“\(name)” could not be saved to the server."
-        a.informativeText = error.localizedDescription + "\n\nYour version is still here. Save it once more in your app to try again."
+        a.informativeText = error.localizedDescription + "\n\nYour version is still here. Save it once more to try again."
         a.addButton(withTitle: "OK"); a.addButton(withTitle: "Show My Version")
         if a.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([local]) }
     }
@@ -41,8 +43,11 @@ final class Checkout {
     }
     /// The copy of just this version, if it is here.
     func ready(_ i: FileItem) -> URL? {
-        guard let e = all[i.url.path], e.isOpen || (e.size == i.size && e.modified == i.modified), Operations.exists(e.local) else { return nil }
-        return e.local
+        guard let e = all[i.url.path], Operations.exists(e.local) else { return nil }
+        if e.size == i.size, e.modified == i.modified { return e.local }
+        // Another version is on the server. What was changed here, is open in a window, or is newer than the list stays.
+        let newer = e.modified.map { m in i.modified.map { $0 < m } ?? false } ?? false
+        return e.unsent || e.isSending || newer || Self.stamp(e.local) != e.stamp || FileWindow.all.contains { $0.item.url.path == i.url.path } ? e.local : nil
     }
     /// Copies the file here. `quiet` is for a glance: without a window, and after what was asked for before.
     func get(_ i: FileItem, quiet: Bool = false, _ done: @escaping (Result<URL, Error>) -> Void) {
@@ -54,7 +59,13 @@ final class Checkout {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         func finish(_ error: Error?) {
             let list = coming.removeValue(forKey: key) ?? []
-            if error == nil { all[key] = Entry(i, local) }
+            if error == nil {
+                // An app may still have the earlier copy open, and what it saves must not get lost.
+                if let e = all[key], e.isOpen { older.append(e) }
+                all[key] = Entry(i, local)
+                // As for any download, so that macOS asks before it runs a program that comes from there.
+                let mark = "0082;\(String(Int(Date().timeIntervalSince1970), radix: 16));Simple Explorer;"; setxattr(local.path, "com.apple.quarantine", mark, mark.utf8.count, 0, 0)
+            }
             list.forEach { $0(error.map { .failure($0) } ?? .success(local)) }
         }
         // Through the link: what counts is the file.
@@ -80,14 +91,27 @@ final class Checkout {
     }
     /// Sends what was saved. Waits until the file looks the same twice, because an app may still be writing.
     func look(now: Bool = false) {
-        for e in all.values where e.isOpen && !e.isSending {
+        for e in Array(all.values) + older where e.isOpen && !e.isSending {
             let s = Self.stamp(e.local)
             defer { e.seen = s }
             if !s.isEmpty, s != e.stamp, now || s == e.seen { send(e, s) }
         }
     }
+    private var entries: [Entry] { Array(all.values) + older }
+    var isSending: Bool { entries.contains(where: \.isSending) }
+    /// Names of the files whose changes are only here.
+    var unsent: [String] { entries.filter { $0.unsent && !$0.isSending }.map(\.item.name).sorted() }
+    func sendAgain(_ i: FileItem) { for e in entries where e.item.url.path == i.url.path && e.unsent && !e.isSending { send(e, Self.stamp(e.local)) } }
+    func whenSent(_ body: @escaping () -> Void) { if isSending { waiting.append(body) } else { body() } }
+    /// Before quitting: true when nothing gets lost, or the person does not mind.
+    func mayQuit() -> Bool { let l = unsent; return l.isEmpty || leave(l) }
+    var leave: ([String]) -> Bool = { names in
+        let a = NSAlert(); a.messageText = names.count == 1 ? "Your changes to “\(names[0])” are not on the server." : "Your changes to \(names.count) files are not on the server."
+        a.informativeText = (names.count == 1 ? "" : names.prefix(10).joined(separator: "\n") + "\n\n") + "If you quit now, they are lost."
+        a.addButton(withTitle: "Do Not Quit"); a.addButton(withTitle: "Quit Anyway"); return a.runModal() == .alertSecondButtonReturn
+    }
     private func send(_ e: Entry, _ stamp: String, replace: Bool = false) {
-        e.isSending = true
+        e.isSending = true; e.unsent = true
         let job = TransferJob("Saving “\(e.item.name)” to the server", verb: "Saving", count: 1), url = e.item.url, old = (e.size, e.modified)
         var clash = false, new: SFTP.Attributes?
         Transfers.shared.start(job, [e.local], { j in
@@ -99,10 +123,11 @@ final class Checkout {
             return out
         }, done: { [self] out in
             e.isSending = false
+            defer { if !isSending { let w = waiting; waiting = []; w.forEach { $0() } } }
             if clash { if ask(e.item.name) { send(e, stamp, replace: true) } else { e.stamp = stamp }; return }
             e.stamp = stamp // asked once for each time it is saved
             if let error = out.error { if !job.isCancelled { fail(e.item.name, error, e.local) }; return }
-            e.size = new?.size.map { Int64(clamping: $0) }; e.modified = new?.modified.map { Date(timeIntervalSince1970: Double($0)) }
+            e.unsent = false; e.size = new?.size.map { Int64(clamping: $0) }; e.modified = new?.modified.map { Date(timeIntervalSince1970: Double($0)) }
             NotificationCenter.default.post(name: Self.sent, object: Files.parent(url).path)
         })
     }

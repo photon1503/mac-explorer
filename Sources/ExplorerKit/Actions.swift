@@ -198,7 +198,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         guard let i = selection.first else { return }
         if i.isFolder { if !edit { sizes(i.url) }; return }
         if i.isPackage { quickLook(nil); return }
-        fetch([i]) { FileWindow.show(i, $0[0], edit: edit) }
+        fetch([i]) { FileWindow.open(i, $0[0], edit: edit) }
     }
     @objc func copyOver(_ sender: Any?) { over(move: false) }
     @objc func moveOver(_ sender: Any?) { over(move: true) }

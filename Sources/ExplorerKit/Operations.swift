@@ -134,7 +134,7 @@ enum Operations {
         let dir = Files.parent(final), far = Remote.isRemote(src) || Remote.isRemote(final)
         let quick = move && (far ? Remote.sameServer(src, final) : info(src)?.st_dev == info(dir, followLink: true)?.st_dev)
         let ready = quick ? src : Files.child(dir, freeName("\(final.lastPathComponent) (copying)", in: dir, isFolder: true))
-        if !quick { try Copier.copy(src, to: ready, job: job) }
+        let copied: Copied? = try quick ? nil : Copier.copy(src, to: ready, job: job)
         var aside: URL?
         do {
             do { try trash(old) } catch where hasNoTrash(error) {
@@ -148,7 +148,7 @@ enum Operations {
             throw error
         }
         if let a = aside { try remove(a) }
-        if move, !quick { try remove(src) }
+        if move { try copied?.removeOriginals() }
     }
 
     /// Links to the files, as "Paste shortcut" makes them.

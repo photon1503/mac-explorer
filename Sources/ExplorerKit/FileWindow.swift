@@ -23,19 +23,28 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let status = NSTextField(labelWithString: "")
     private let scroll = NSScrollView(), hold = NSView()
     private(set) var mode = Mode.text, isEditing = false
-    private(set) var isChanged = false { didSet { window.isDocumentEdited = isChanged; save.isEnabled = isChanged } }
+    private(set) var isChanged = false { didSet { window.isDocumentEdited = isChanged; save.isEnabled = isChanged || isEditing && Remote.isRemote(item.url) } }
     private(set) var file: TextFile?
-    private var size = 0, stamp: Date?, statusDue = false, starts: [Int] = []
+    private var early: TextFile?, size = 0, stamp: Date?, statusDue = false, starts: [Int] = []
     static var ask: (_ title: String, _ text: String, _ buttons: [String]) -> Int = { title, text, buttons in
         let a = NSAlert(); a.messageText = title; a.informativeText = text; buttons.forEach { a.addButton(withTitle: $0) }
         return a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }
 
+    /// Reads the file first, in the background: it may be on a slow share.
+    static func open(_ item: FileItem, _ url: URL, edit: Bool) {
+        if all.contains(where: { $0.item.url.path == item.url.path }) { show(item, url, edit: edit); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            var f: TextFile?
+            if let r = try? FileReader(url), r.size <= (edit ? mostToEdit : mostToShow), !TextFile.looksBinary(Data(r.read(0, 8192))) { f = (try? Data(contentsOf: url)).flatMap(TextFile.decode) }
+            DispatchQueue.main.async { show(item, url, edit: edit, f) }
+        }
+    }
     /// `url` is the copy on this Mac when the item is on a server.
-    @discardableResult static func show(_ item: FileItem, _ url: URL, edit: Bool) -> FileWindow? {
+    @discardableResult static func show(_ item: FileItem, _ url: URL, edit: Bool, _ read: TextFile? = nil) -> FileWindow? {
         if let w = all.first(where: { $0.item.url.path == item.url.path }) { w.window.makeKeyAndOrderFront(nil); if edit { w.startEditing(nil) }; return w }
         do {
-            let w = try FileWindow(item, url); all.append(w)
+            let w = try FileWindow(item, url, read); all.append(w)
             if edit, !w.canEdit {
                 if ask("“\(item.name)” is not a text that can be edited here.", w.size > mostToEdit ? "It is larger than \(ExplorerViewController.size(Int64(mostToEdit)))." : "", ["View", "Cancel"]) != 0 { all.removeAll { $0 === w }; return nil }
             }
@@ -45,11 +54,11 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         } catch { _ = ask("“\(item.name)” could not be opened.", ExplorerViewController.explain(error), ["OK"]); return nil }
     }
 
-    private init(_ item: FileItem, _ url: URL) throws {
+    private init(_ item: FileItem, _ url: URL, _ read: TextFile?) throws {
         self.item = item; self.url = url
         let reader = try FileReader(url); size = reader.size
         super.init()
-        stamp = Self.date(url); pages.reader = reader
+        stamp = Self.date(url); pages.reader = reader; early = read
         let start = Data(reader.read(0, 8192)), binary = TextFile.looksBinary(start), type = UTType(filenameExtension: url.pathExtension)
         // What macOS can show as a picture, film or document, and what is no text anyway.
         let looks = type.map { t in [UTType.image, .audiovisualContent, .pdf, .presentation, .spreadsheet, .rtf, .rtfd, .font].contains(where: t.conforms) || binary && t.conforms(to: .compositeContent) } ?? false
@@ -107,8 +116,8 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
     private func load() {
         guard file == nil else { return }
-        guard let d = try? Data(contentsOf: url), let f = TextFile.decode(d) else { modes.setEnabled(false, forSegment: Mode.text.rawValue); edit.isEnabled = false; if mode == .text { DispatchQueue.main.async { self.show(.bytes) } }; return }
-        file = f; text.string = f.text; text.setSelectedRange(NSRange(location: 0, length: 0)); text.scrollToBeginningOfDocument(nil); countLines()
+        guard let f = early ?? (try? Data(contentsOf: url)).flatMap(TextFile.decode) else { modes.setEnabled(false, forSegment: Mode.text.rawValue); edit.isEnabled = false; if mode == .text { DispatchQueue.main.async { self.show(.bytes) } }; return }
+        early = nil; file = f; text.string = f.text; text.setSelectedRange(NSRange(location: 0, length: 0)); text.scrollToBeginningOfDocument(nil); countLines()
     }
     func focus() { window.makeFirstResponder(!pages.isHidden ? pages : !scroll.isHidden ? text : nil) }
     @objc private func wrapPicked(_ sender: Any?) { UserDefaults.standard.set(wrap.state == .on, forKey: "viewerWrap"); applyWrap() }
@@ -150,6 +159,7 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
     @objc func saveFile(_ sender: Any?) { _ = store() }
     @discardableResult func store() -> Bool {
+        if !isChanged, item.url.path != url.path { Checkout.shared.sendAgain(item) }
         guard isEditing, isChanged, var f = file else { return true }
         if let now = Self.date(url), now != stamp, Self.ask("“\(item.name)” was changed by another app.", "If you save, those changes are lost.", ["Cancel", "Save Anyway"]) != 1 { return false }
         f.text = text.string
@@ -295,7 +305,8 @@ final class PageView: NSView {
     // MARK: Search
     func askFind() {
         let a = NSAlert(), f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24)); f.stringValue = wanted
-        a.messageText = "Find in this file"; a.accessoryView = f; a.addButton(withTitle: "Find"); a.addButton(withTitle: "Cancel"); a.window.initialFirstResponder = f
+        a.messageText = "Find in this file"; a.accessoryView = f; a.addButton(withTitle: "Find"); a.addButton(withTitle: "Cancel"); a.layout(); a.window.initialFirstResponder = f
+        RunLoop.main.perform(inModes: [.modalPanel]) { a.window.makeFirstResponder(f) }
         if a.runModal() == .alertFirstButtonReturn, !f.stringValue.isEmpty { find(f.stringValue) }
     }
     func find(_ s: String) { wanted = s; hit = nil; findNext(from: top) }

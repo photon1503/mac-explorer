@@ -168,9 +168,21 @@ final class OperationsTests: TempCase {
             XCTAssertEqual(Network.address(text, bare: bare)?.absoluteString, want, text)
         }
         XCTAssertEqual(Server(key: "me@nas:22"), Server(URL(string: "sftp://me@nas:22/x")!)); XCTAssertEqual(Server(key: "me@[fe80::1]:22")?.host, "fe80::1"); XCTAssertEqual(Server(key: "me@[fe80::1]:22")?.key, "me@[fe80::1]:22")
-        for bad in ["-oProxyCommand=x", "me@-x", "", "@x", "a b", "x:99999", "x:y", "a/b"] { XCTAssertNil(Server(key: bad), bad) }
+        for bad in ["-oProxyCommand=x", "me@-x", "", "@x", "a b", "$(x)", "a;b", "me`x`@h", "x:99999", "x:y", "a/b"] { XCTAssertNil(Server(key: bad), bad) }
         let u = Remote.url(Server(key: "me@nas")!, "/home/me"); XCTAssertEqual(Remote.split(u)?.path, "/home/me"); XCTAssertEqual(Remote.text(u), "sftp://me@nas/home/me"); XCTAssertEqual(Files.parent(Files.parent(u)).path, Remote.url(Server(key: "me@nas")!).path)
         XCTAssertEqual(SSHConfig.hosts("Host nas  pi\n  HostName 1.2.3.4\nhost *\nHost !x *.lan\nHost=web\n"), ["nas", "pi", "web"])
+    }
+    func testNamesStayAsTheServerGivesThem() {
+        // A Linux server knows ä as one letter and as two, and these are different files there.
+        for n in ["ä", "a\u{308}", "../\u{301}x"] { let u = Remote.url(Server(key: "me@nas")!, "/home/" + n); XCTAssertEqual(Array(Remote.split(u)!.path.utf8), Array(("/home/" + n).utf8), "\(Array(n.utf8))") }
+        XCTAssertEqual(Array(Files.child(Remote.url(Server(key: "me@nas")!, "/home"), "ä").path.utf8.suffix(2)), Array("ä".utf8)); XCTAssertEqual(Array(Files.parent(Remote.url(Server(key: "me@nas")!, "/ä/x")).path.utf8.suffix(2)), Array("ä".utf8))
+        XCTAssertEqual(Sizes.Sum(bytes: .max) + Sizes.Sum(bytes: 5), Sizes.Sum(bytes: .max &+ 5))
+    }
+    func testMoveRemovesOnlyWhatWasCopied() throws {
+        put("m/a.txt"); put("m/sub/b.txt"); let job = TransferJob(), copied = try Copier.copy(at("m"), to: at("n"), job: job)
+        put("m/sub/late.txt", "new"); XCTAssertThrowsError(try copied.removeOriginals()); XCTAssertEqual(text("m/sub/late.txt"), "new"); XCTAssertNil(text("m/a.txt"))
+        put("k/a.txt"); let c = try Copier.copy(at("k"), to: at("l"), job: job); put("k/a.txt", "changed"); XCTAssertThrowsError(try c.removeOriginals()); XCTAssertEqual(text("k/a.txt"), "changed")
+        put("q/a.txt"); let d = try Copier.copy(at("q"), to: at("r"), job: job); put("q/.DS_Store"); try d.removeOriginals(); XCTAssertFalse(Operations.exists(at("q")))
     }
     func testTextFilesStayAsTheyAre() throws {
         for d in [Data("a\nb\n".utf8), Data("a\r\nb".utf8), Data("a\rb\r".utf8), Data("a\r\nb\nc".utf8), Data([0xEF, 0xBB, 0xBF] + "ü\r\n".utf8), Data([0xFF, 0xFE, 0x61, 0, 13, 0, 10, 0]), Data([0x4D, 0xFC, 0x6C, 0x6C, 0x65, 0x72, 10]), Data([0x81, 0x8D, 0xFC]), Data(), Data("e\u{301} 👩‍👩‍👧".utf8)] {

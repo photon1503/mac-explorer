@@ -128,7 +128,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     }
     /// A click in the map marks the entry of the list that it belongs to.
     private func pick(_ t: TreeMap.Tile) {
-        guard let f = scan.folder(real) else { return }
+        guard let f = scan.look({ scan.folder(real) }) else { return }
         var name = t.file ?? t.folder.name
         if mode.selectedSegment == 0 {
             var at: DiskFolder? = t.file == nil ? t.folder.parent : t.folder, below = t.folder
@@ -150,7 +150,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     @objc func deleteRow(_ sender: Any?) {
         guard let r = picked, !r.isSmall, !isCounting else { return }
         let u = url(r), far = Remote.isRemote(u), scan = self.scan
-        guard ask(far ? "Delete “\(r.name)” from the server?" : "Move “\(r.name)” to the Trash?", far ? "Servers have no Trash. This cannot be undone." : Files.parent(u).path + "\n\nThe space is free once you empty the Trash.", far ? "Delete Permanently" : "Delete") else { return }
+        guard ask(far ? "Delete “\(r.name)” from the server?" : "Move “\(r.name)” to the Trash?", far ? Remote.text(u) + "\n\nServers have no Trash. This cannot be undone." : Files.parent(u).path + "\n\nThe space is free once you empty the Trash.", far ? "Delete Permanently" : "Delete") else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let done = Result { far ? try Operations.remove(u) : try Operations.trash(u) }
             DispatchQueue.main.async { [weak self] in
@@ -190,7 +190,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         }()
         if id.rawValue == "place" {
             // From the open folder on.
-            let base = scan.url(scan.folder(real) ?? scan.top).path, p = scan.url(r.folder).path
+            let base = (folder.path == scan.root.path ? scan.root : real).path, p = scan.url(r.folder).path
             c.textField?.alignment = .left; c.textField?.lineBreakMode = .byTruncatingHead; c.textField?.stringValue = p == base ? "" : String(p.dropFirst(base == "/" ? 1 : base.count + 1)); c.toolTip = p; return c
         }
         c.textField?.stringValue = id.rawValue == "size" ? r.sum.map { ExplorerViewController.size($0.disk) } ?? "…" : r.isFolder ? r.sum.map { $0.files.formatted() } ?? "" : ""

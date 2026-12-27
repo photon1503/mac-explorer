@@ -23,10 +23,10 @@ final class TransferJob {
     func setTotal(_ n: Int64) { locked { now.total = n } }
     func begin(_ index: Int, _ name: String) { locked { now.index = index; now.name = name } }
     func file(_ name: String) { locked { now.name = name } }
-    func partly(_ bytes: Int64) { locked { now.done = finished + bytes }; onProgress() }
+    func partly(_ bytes: Int64) { locked { now.done = finished &+ bytes }; onProgress() }
     /// For several files at once.
-    func advance(_ bytes: Int64) { locked { finished += bytes; now.done = finished }; onProgress() }
-    func finish(_ bytes: Int64) { locked { finished += bytes; now.done = finished }; onProgress() }
+    func advance(_ bytes: Int64) { locked { finished = finished &+ bytes; now.done = finished }; onProgress() }
+    func finish(_ bytes: Int64) { locked { finished = finished &+ bytes; now.done = finished }; onProgress() }
 }
 
 /// Copies as the system does, with attributes, dates and links, but can say how far it is and can be stopped.
@@ -36,23 +36,25 @@ enum Copier {
     }
 
     /// The target must not exist. What was begun is removed again when this fails or is cancelled.
-    static func copy(_ src: URL, to dst: URL, job: TransferJob) throws {
-        if Remote.isRemote(src) || Remote.isRemote(dst) { try Remote.copy(src, to: dst, job: job); return }
+    @discardableResult static func copy(_ src: URL, to dst: URL, job: TransferJob) throws -> Copied {
+        if Remote.isRemote(src) || Remote.isRemote(dst) { return try Remote.copy(src, to: dst, job: job) }
         if Operations.exists(dst) { throw failure(EEXIST, dst.path) }
-        do { try item(src.path, dst.path, job) } catch {
+        var copied = Copied()
+        do { try item(src.path, dst.path, job, &copied); return copied } catch {
             if (error as NSError).code != Int(EEXIST) { discard(dst) }
             throw error
         }
     }
 
-    private static func item(_ a: String, _ b: String, _ job: TransferJob) throws {
+    private static func item(_ a: String, _ b: String, _ job: TransferJob, _ copied: inout Copied) throws {
         try job.check()
         var info = stat()
         guard lstat(a, &info) == 0 else { throw failure(errno, a) }
+        let url = URL(fileURLWithPath: a, isDirectory: false); copied.add(url, try Remote.local(url))
         switch info.st_mode & S_IFMT {
         case S_IFDIR:
             guard mkdir(b, 0o700) == 0 else { throw failure(errno, b) }
-            for name in try FileManager.default.contentsOfDirectory(atPath: a) { try autoreleasepool { try item(a + "/" + name, b + "/" + name, job) } }
+            for name in try FileManager.default.contentsOfDirectory(atPath: a) { try autoreleasepool { try item(a + "/" + name, b + "/" + name, job, &copied) } }
             // Last, so that a read-only folder can be filled and keeps its date.
             if copyfile(a, b, nil, copyfile_flags_t(COPYFILE_STAT | COPYFILE_ACL | COPYFILE_XATTR | COPYFILE_NOFOLLOW)) != 0 { chmod(b, info.st_mode & 0o7777) }
         case S_IFREG, S_IFLNK: try file(a, b, Int64(info.st_size), job)
@@ -111,14 +113,14 @@ enum Copier {
         if Remote.isRemote(src) || Remote.isRemote(dst) {
             // Between two disks of a server a move is a copy, too.
             if Remote.sameServer(src, dst) { do { try Remote.move(src, to: dst); return } catch let e as SFTP.Refused where e.code == 4 {} }
-            try copy(src, to: dst, job: job); try job.check()
-            do { try Operations.remove(src) } catch { throw OperationError("“\(src.lastPathComponent)” was copied, but the original could not be removed completely. \(error.localizedDescription)") }
+            let copied = try copy(src, to: dst, job: job); try job.check()
+            do { try copied.removeOriginals() } catch { throw OperationError("“\(src.lastPathComponent)” was copied, but the original could not be removed completely. \(error.localizedDescription)") }
             return
         }
         if renamex_np(src.path, dst.path, UInt32(RENAME_EXCL)) == 0 { return }
         guard errno == EXDEV else { try FileManager.default.moveItem(at: src, to: dst); return }
-        try copy(src, to: dst, job: job)
-        do { try FileManager.default.removeItem(at: src) } catch {
+        let copied = try copy(src, to: dst, job: job)
+        do { try copied.removeOriginals() } catch {
             throw OperationError("“\(src.lastPathComponent)” was copied, but the original could not be removed completely. \(error.localizedDescription)")
         }
     }
@@ -132,7 +134,7 @@ enum Sizes {
         var files = 0, folders = 0
         /// Something inside could not be read.
         var partial = false
-        static func + (a: Sum, b: Sum) -> Sum { Sum(bytes: a.bytes + b.bytes, disk: a.disk + b.disk, files: a.files + b.files, folders: a.folders + b.folders, partial: a.partial || b.partial) }
+        static func + (a: Sum, b: Sum) -> Sum { Sum(bytes: a.bytes &+ b.bytes, disk: a.disk &+ b.disk, files: a.files + b.files, folders: a.folders + b.folders, partial: a.partial || b.partial) }
     }
 
     /// Of a file or folder, on this Mac or a server.

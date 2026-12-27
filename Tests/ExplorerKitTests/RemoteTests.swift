@@ -127,6 +127,28 @@ final class RemoteTests: RemoteCase {
         XCTAssertEqual(move([at("big")], far("srv"), job: j).created, []); XCTAssertFalse(Operations.exists(at("srv/big"))); XCTAssertLessThan(j.state.done, 79_000_000)
         XCTAssertTrue(move([at("big")], far("locked")).error?.localizedDescription.contains("does not allow") == true)
     }
+    func testMoveKeepsWhatCameMeanwhile() throws {
+        for (src, dst, dir) in [(at("logs"), far("srv"), "logs"), (far("logs2"), at("back"), "logs2")] {
+            for i in 0..<20 { put("\(dir)/\(i).log", "log \(i)") }; put("srv/x"); put("back/x")
+            let j = TransferJob(); var done = false; let lock = NSLock(); j.onProgress = { lock.lock(); if !done { done = true; self.put("\(dir)/late.log", "late") }; lock.unlock() }
+            // Whether the late one was still copied or not: it must be on one side.
+            _ = move([src], dst, move: true, job: j); let there = Remote.isRemote(src) ? "back/logs2" : "srv/logs"
+            XCTAssertTrue(Operations.exists(at("\(dir)/late.log")) || Operations.exists(at("\(there)/late.log"))); XCTAssertEqual(text("\(there)/7.log"), "log 7"); XCTAssertFalse(Operations.exists(at("\(dir)/7.log")))
+        }
+        // Someone else made the folder first: it is not ours to remove.
+        put("srv/logs/theirs", "keep"); put("logs/new"); XCTAssertThrowsError(try Remote.copy(at("logs"), to: far("srv/logs"), job: TransferJob())); XCTAssertEqual(text("srv/logs/theirs"), "keep")
+    }
+    func testNewVersionAfterABreak() throws {
+        let old = Data(repeating: 1, count: 100_000_000), new = Data(repeating: 2, count: 100_000_000); try old.write(to: at("big")); try FileManager.default.createDirectory(at: at("back"), withIntermediateDirectories: true)
+        let j = TransferJob(); var cut = false; j.onProgress = { if !cut, j.state.done > 20_000_000 { cut = true; try! new.write(to: self.at("big")); utimes(self.at("big").path, [timeval(tv_sec: 1_500_000_000, tv_usec: 0), timeval(tv_sec: 1_500_000_000, tv_usec: 0)]); self.ssh.cut() } }
+        XCTAssertNil(move([far("big")], at("back"), job: j).error); XCTAssertTrue(cut); XCTAssertEqual(try Data(contentsOf: at("back/big")), new); XCTAssertEqual(j.state.done, 100_000_000)
+    }
+    func testAStoppedServerIsGivenUp() throws {
+        // Greets, and then takes nothing more.
+        let tool = at("stopped.sh"); try "#!/bin/sh\nprintf '\\000\\000\\000\\005\\002\\000\\000\\000\\003'\nexec sleep 60\n".write(to: tool, atomically: true, encoding: .utf8); chmod(tool.path, 0o755)
+        let s = try SFTP(tool: tool.path, arguments: [], environment: [:]); s.patience = 2; let t = Date(), w = SFTP.Writer(s, Data([1]))
+        XCTAssertThrowsError(try w.write(Data(count: 4_000_000))) { XCTAssertTrue($0 is SFTP.Lost) }; XCTAssertLessThan(Date().timeIntervalSince(t), 10)
+    }
     func testGoesOnAfterTheConnectionBreaks() throws {
         let data = Data((0..<120_000_000).map { UInt8(truncatingIfNeeded: $0 >> 7) }); try data.write(to: at("big")); try FileManager.default.createDirectory(at: at("srv"), withIntermediateDirectories: true)
         for (from, to, dir) in [(at("big"), "srv/big", far("srv")), (far("srv/big"), "back/big", at("back"))] {
@@ -191,7 +213,13 @@ final class RemoteTests: RemoteCase {
         // Changed on the server meanwhile: asks before it replaces.
         put("Documents/config.ini", "someone else was here"); var clash = 0; let ask = Checkout.shared.ask; Checkout.shared.ask = { _ in clash += 1; return false }; defer { Checkout.shared.ask = ask }
         w.text.insertText("d", replacementRange: NSRange(location: 0, length: 0)); XCTAssertTrue(w.store()); wait("clash") { clash == 1 }; settle(1.5); XCTAssertEqual(clash, 1); XCTAssertEqual(try String(contentsOf: at("Documents/config.ini"), encoding: .utf8), "someone else was here")
+        // It is still unsent, so quitting asks, and saving once more offers it again.
+        let leave = Checkout.shared.leave; var left: [String] = []; Checkout.shared.leave = { left = $0; return false }; defer { Checkout.shared.leave = leave }
+        XCTAssertFalse(Checkout.shared.mayQuit()); XCTAssertEqual(left, ["config.ini"])
+        Checkout.shared.ask = { _ in true }; w.saveFile(nil); wait("sent at last") { self.text("Documents/config.ini")?.hasPrefix("da=1") == true }; wait { !Transfers.shared.isActive && Checkout.shared.unsent.isEmpty }; XCTAssertTrue(Checkout.shared.mayQuit())
         w.window.close(); wait { FileWindow.all.isEmpty }
+        // Changed there after it was closed here: the new version comes.
+        put("Documents/config.ini", "a colleague's longer version"); vc.refresh(nil); wait { self.vc.items.first { $0.name == "config.ini" }?.size == 28 }; select("config.ini"); vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; XCTAssertEqual(FileWindow.all.first?.text.string, "a colleague's longer version"); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
     }
     func testPreviewComesFromTheServer() throws {
         vc.open(far("Documents")); wait { self.vc.items.count == 6 }; vc.togglePreview(nil); select("notes.txt")

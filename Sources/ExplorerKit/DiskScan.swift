@@ -61,8 +61,8 @@ final class DiskScan {
             // A file with two names takes its room once.
             let again = link.map { !links.insert($0).inserted } ?? false
             let f = again ? DiskFolder.File(name: f.name, bytes: 0, disk: 0) : f
-            sum.files += 1; sum.bytes += f.bytes; sum.disk += f.disk
-            if few || f.disk >= Self.smallest { keep.append(f) } else { folder.small.files += 1; folder.small.bytes += f.bytes; folder.small.disk += f.disk }
+            sum.files += 1; sum.bytes = sum.bytes &+ f.bytes; sum.disk = sum.disk &+ f.disk
+            if few || f.disk >= Self.smallest { keep.append(f) } else { folder.small.files += 1; folder.small.bytes = folder.small.bytes &+ f.bytes; folder.small.disk = folder.small.disk &+ f.disk }
         }
         folder.files = keep
         let base = path == "/" ? "/" : path + "/"
@@ -104,7 +104,7 @@ final class DiskScan {
             var gone = Sizes.Sum()
             if let i = folder.folders.firstIndex(where: { $0.name == name }) { gone = folder.folders[i].sum; gone.folders += 1; folder.folders.remove(at: i) }
             else if let i = folder.files.firstIndex(where: { $0.name == name }) { gone = Sizes.Sum(bytes: folder.files[i].bytes, disk: folder.files[i].disk, files: 1); folder.files.remove(at: i) }
-            Self.change(folder) { $0.bytes -= gone.bytes; $0.disk -= gone.disk; $0.files -= gone.files; $0.folders -= gone.folders }
+            Self.change(folder) { $0.bytes = $0.bytes &- gone.bytes; $0.disk = $0.disk &- gone.disk; $0.files -= gone.files; $0.folders -= gone.folders }
         }
     }
 

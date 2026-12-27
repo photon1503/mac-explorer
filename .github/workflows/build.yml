@@ -148,8 +148,13 @@ jobs:
           printf 'Port 2299\nListenAddress 127.0.0.1\nHostKey /tmp/sshd/host\nAuthorizedKeysFile /tmp/sshd/id.pub\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' > /tmp/sshd/config
           /usr/sbin/sshd -f /tmp/sshd/config; printf 'Host web\n HostName 127.0.0.1\n Port 2299\n IdentityFile /tmp/sshd/id\n IdentitiesOnly yes\n IdentityAgent none\n' >> ~/.ssh/config
           say 'keystroke "k" using command down'; shot server-address; say 'keystroke "sftp://web/tmp/website"'; say 'key code 36'; shot server-unknown
-          say 'key code 36'; shot server-passphrase; say 'keystroke "open sesame"'; say 'key code 36'; shot server-open
+          say 'key code 36'; shot server-passphrase; say 'keystroke "wrong"'; say 'key code 36'; shot server-again; say 'keystroke "open sesame"'; say 'key code 36'; shot server-open
           echo "REAL server: $(say 'get name of every window')"; [[ "$(say 'get name of every window')" == website* ]]
+          # Edited on the server, saved, and quit at once: the change must have arrived.
+          say 'keystroke "page7"'; sleep 1; say 'key code 118'; shot server-edit; say 'keystroke "from here "'; say 'keystroke "s" using command down'
+          say 'keystroke "q" using command down'; say 'keystroke "q" using command down'; for i in $(seq 20); do sleep 1; pgrep -x SimpleExplorer >/dev/null || break; done
+          screencapture -x app/real-server-quit.png; echo "REAL server file: $(cat /tmp/website/page7.html)"; grep -q "from here page 7" /tmp/website/page7.html; if pgrep -x SimpleExplorer; then echo "error: still running"; exit 1; fi
+          open -n "build/Simple Explorer.app"; sleep 5; shot server-restored; echo "REAL after start: $(say 'get name of every window')"; say 'key code 53' || true
       - name: A real large copy
         run: |
           say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }

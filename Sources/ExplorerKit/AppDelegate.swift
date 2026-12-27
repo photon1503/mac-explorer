@@ -124,13 +124,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         guard mayStop(explorers), FileWindow.mayQuit() else { return .terminateCancel }
         Checkout.shared.look(now: true) // saved a moment ago, and not on the server yet
-        guard Transfers.shared.isActive else { return .terminateNow }
+        if Checkout.shared.isSending, Transfers.shared.rows.count == 1 || Transfers.shared.rows.allSatisfy({ $0.job.verb == "Saving" }) {
+            // What was just saved goes to the server first. Its window has a Cancel button.
+            Checkout.shared.whenSent { RunLoop.main.perform(inModes: [.common, .modalPanel]) { NSApp.reply(toApplicationShouldTerminate: Checkout.shared.mayQuit()) } }
+            return .terminateLater
+        }
+        guard Transfers.shared.isActive else { return Checkout.shared.mayQuit() ? .terminateNow : .terminateCancel }
         // Copies belong to no window, so only quitting stops them.
         let a = NSAlert()
         a.messageText = "Files are still being copied or moved."; a.informativeText = "If you quit now, what is complete stays, and the unfinished rest is removed."
         a.addButton(withTitle: "Continue Copying"); a.addButton(withTitle: "Cancel and Quit")
         guard a.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        Transfers.shared.cancelAll { DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) } }
+        Transfers.shared.cancelAll { DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: Checkout.shared.mayQuit()) } }
         return .terminateLater
     }
 

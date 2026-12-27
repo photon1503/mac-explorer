@@ -51,9 +51,13 @@ struct TextFile: Equatable {
         guard access(to.path, F_OK) != 0 || access(to.path, W_OK) == 0 else { throw OperationError("You may not change this file.") }
         let fd = open(new.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else {
-            // A file that may be changed in a folder that may not.
-            let f = try FileHandle(forWritingTo: to); defer { try? f.close() }
-            try f.write(contentsOf: data); try f.truncate(atOffset: UInt64(data.count)); try f.synchronize(); return
+            let code = errno
+            guard code == EACCES || code == EPERM else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+            // A file that may be changed in a folder that may not. When that fails halfway, the old text comes back.
+            let old = try Data(contentsOf: to), f = try FileHandle(forWritingTo: to); defer { try? f.close() }
+            func put(_ d: Data) throws { try f.seek(toOffset: 0); try f.write(contentsOf: d); try f.truncate(atOffset: UInt64(d.count)); try f.synchronize() }
+            do { try put(data) } catch { try? put(old); throw error }
+            return
         }
         let f = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         do {
@@ -69,7 +73,10 @@ struct TextFile: Equatable {
 /// Reads any part of a file of any size. Not mapped into memory: a file that gets shorter meanwhile would end the app.
 final class FileReader {
     private let fd: Int32
-    init(_ url: URL) throws { fd = open(url.path, O_RDONLY | O_CLOEXEC); guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) } }
+    init(_ url: URL) throws { fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK); guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        // A pipe would let us wait for good.
+        var i = stat(); guard fstat(fd, &i) == 0, i.st_mode & S_IFMT == S_IFREG else { throw OperationError("This is not a file with contents.") }
+    }
     deinit { close(fd) }
     var size: Int { var i = stat(); return fstat(fd, &i) == 0 ? Int(i.st_size) : 0 }
     func read(_ at: Int, _ count: Int) -> [UInt8] {

@@ -58,7 +58,7 @@ final class SFTP {
         mutating func text() throws -> String { try String(decoding: blob(), as: UTF8.self) }
         mutating func attributes() throws -> Attributes {
             let f = try int(); var a = Attributes()
-            if f & 1 != 0 { a.size = try long() }
+            if f & 1 != 0 { a.size = try min(long(), 1 << 50) } // more than any disk has; sums must not overflow
             if f & 2 != 0 { a.uid = try int(); a.gid = try int() }
             if f & 4 != 0 { a.mode = try int() }
             if f & 8 != 0 { _ = try int(); a.modified = try int() }
@@ -103,18 +103,21 @@ final class SFTP {
     var isAlive: Bool { lock.lock(); defer { lock.unlock() }; return lost == nil }
 
     /// Starts `tool` and greets the server. Returns once it has answered.
-    init(tool: String, arguments: [String], environment: [String: String]) throws {
+    /// `asking` tells that a person is just being asked something, which may take any time.
+    init(tool: String, arguments: [String], environment: [String: String], asking: () -> Bool = { false }) throws {
         process.executableURL = URL(fileURLWithPath: tool); process.arguments = arguments; process.environment = environment
         process.standardInput = input; process.standardOutput = output; process.standardError = errors
         // A server that hangs up must not end the app.
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        // Writing never waits for good: see send.
+        let to = input.fileHandleForWriting.fileDescriptor; _ = fcntl(to, F_SETFL, fcntl(to, F_GETFL) | O_NONBLOCK)
         try process.run()
         try? input.fileHandleForReading.close(); try? output.fileHandleForWriting.close(); try? errors.fileHandleForWriting.close()
         Thread.detachNewThread { [self] in listen() }
         Thread.detachNewThread { [self] in hear() }
         do {
             try send(raw: [0, 0, 0, 5, 1, 0, 0, 0, 3])
-            greeted.wait()
+            var silent = 0; while greeted.wait(timeout: .now() + 1) == .timedOut { silent = asking() ? 0 : silent + 1; if silent > 90 { fail("The server does not answer.") } }
             if let l = why { throw l }
             if extensions.contains("limits@openssh.com") {
                 var b = Body(); b.put("limits@openssh.com"); var a = try request(200, b).expect(201)
@@ -141,10 +144,15 @@ final class SFTP {
         writing.lock(); defer { writing.unlock() }
         let fd = input.fileHandleForWriting.fileDescriptor
         try raw.withUnsafeBytes { p in
-            var at = 0
+            var at = 0, since = Date()
             while at < p.count {
                 let n = write(fd, p.baseAddress! + at, p.count - at)
-                if n > 0 { at += n } else if errno != EINTR {
+                if n > 0 { at += n; since = Date() } else if errno == EAGAIN {
+                    // The line is full. A server that takes nothing for a minute has stopped.
+                    if let l = why { throw l }
+                    if Date().timeIntervalSince(since) > patience { fail("The server does not answer any more."); throw why! }
+                    var w = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0); _ = poll(&w, 1, 500)
+                } else if errno != EINTR {
                     // What ssh said about it comes a moment later.
                     _ = quiet.wait(timeout: .now() + 2); quiet.signal(); fail(reason); throw why!
                 }
@@ -264,7 +272,7 @@ final class SFTP {
                 var a = try under.removeFirst().expect(104)
                 for _ in 0..<(try a.int()) {
                     let n = try a.text(); _ = try a.blob(); let x = try a.attributes()
-                    if n != ".", n != "..", !n.contains("/") { out.append((n, x)) }
+                    if n != ".", n != "..", !n.utf8.contains(47), !n.utf8.contains(0) { out.append((n, x)) }
                 }
             } catch let e as Refused where e.code == Refused.end { more = false }
         }

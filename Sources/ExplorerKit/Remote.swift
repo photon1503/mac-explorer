@@ -15,7 +15,9 @@ struct Server: Hashable {
             if s.hasPrefix(":") { port = Int(s.dropFirst()) }
         } else if let c = s.lastIndex(of: ":") { host = String(s[..<c]); port = Int(s[s.index(after: c)...]); if port == nil { return nil } } else { host = String(s) }
         // A name that begins with a dash would be an option for ssh.
-        guard !host.isEmpty, !host.hasPrefix("-"), user != "", user?.hasPrefix("-") != true, port.map({ (1...65535).contains($0) }) ?? true, !key.contains("/") else { return nil }
+        guard !host.isEmpty, !host.hasPrefix("-"), user != "", user?.hasPrefix("-") != true, port.map({ (1...65535).contains($0) }) ?? true, !key.utf8.contains(47) else { return nil }
+        // Some settings of ssh hand the name to a shell.
+        guard !host.contains(where: { "\\".contains($0) || Server.odd.contains($0) }), user?.contains(where: Server.odd.contains) != true else { return nil }
         guard !key.unicodeScalars.contains(where: { $0.value < 33 || $0.value == 127 }) else { return nil }
     }
     /// From sftp://user@host:port/folder. ssh:// and scp:// mean the same server.
@@ -23,6 +25,7 @@ struct Server: Hashable {
         guard Server.schemes.contains(url.scheme ?? ""), let h = url.host else { return nil }
         self.init(key: (url.user.map { ($0.removingPercentEncoding ?? $0) + "@" } ?? "") + (h.contains(":") && !h.hasPrefix("[") ? "[\(h)]" : h) + (url.port.map { ":\($0)" } ?? ""))
     }
+    private static let odd = Set("'\"`$;|&<>(){}!*?#~")
     static let schemes = ["sftp", "ssh", "scp"]
 }
 
@@ -35,7 +38,7 @@ enum Remote {
 
     static func split(_ url: URL) -> (server: Server, path: String)? {
         guard isRemote(url) else { return nil }
-        let s = url.path.dropFirst(mark.count), end = s.firstIndex(of: "/") ?? s.endIndex
+        let s = url.path.dropFirst(mark.count), end = s.utf8.firstIndex(of: 47) ?? s.endIndex
         return Server(key: String(s[..<end])).map { ($0, end == s.endIndex ? "/" : String(s[end...])) }
     }
     static func url(_ s: Server, _ path: String = "/") -> URL { URL(fileURLWithPath: mark + s.key + (path == "/" ? "" : path), isDirectory: false) }
@@ -167,7 +170,7 @@ enum Remote {
 
     // MARK: Copying
     /// To, from and between servers. What was begun is removed again when it fails or is cancelled.
-    static func copy(_ src: URL, to dst: URL, job: TransferJob) throws {
+    @discardableResult static func copy(_ src: URL, to dst: URL, job: TransferJob) throws -> Copied {
         if Operations.exists(dst) { throw OperationError("“\(dst.lastPathComponent)” already exists.") }
         let a: SFTP.Attributes
         if isRemote(src) { guard let x = try attributes(src) else { throw OperationError("“\(src.lastPathComponent)” does not exist any more.") }; a = x } else { a = try local(src) }
@@ -175,12 +178,16 @@ enum Remote {
         do {
             try tree(src, a, dst, pool); try pool.finish()
             for (u, x) in pool.folders.reversed() { finish(u, x) }
-        } catch { pool.wait(); try? Operations.remove(dst); throw error }
+            return pool.copied
+        } catch {
+            // Only what was made here: in the meantime someone else may have put something of that name there.
+            pool.wait(); if pool.began { try? Operations.remove(dst) }; throw error
+        }
     }
     /// Several files at once: with small ones most of the time goes into waiting for answers.
     private final class Pool {
         let job: TransferJob
-        var folders: [(URL, SFTP.Attributes)] = []
+        var folders: [(URL, SFTP.Attributes)] = [], copied = Copied(), began = false
         private let room: DispatchSemaphore, group = DispatchGroup(), lock = NSLock()
         private var first: Error?
         init(_ job: TransferJob, _ n: Int) { self.job = job; room = DispatchSemaphore(value: n) }
@@ -196,7 +203,7 @@ enum Remote {
         func wait() { group.wait() }
         func finish() throws { wait(); try check() }
     }
-    private static func local(_ url: URL) throws -> SFTP.Attributes {
+    static func local(_ url: URL) throws -> SFTP.Attributes {
         var i = stat(); guard lstat(url.path, &i) == 0 else { throw OperationError("“\(url.lastPathComponent)”: \(String(cString: strerror(errno))).") }
         return SFTP.Attributes(size: UInt64(i.st_size), mode: UInt32(i.st_mode), modified: UInt32(clamping: i.st_mtimespec.tv_sec))
     }
@@ -204,7 +211,7 @@ enum Remote {
         try pool.check()
         if a.isFolder {
             if isRemote(dst) { try makeFolder(dst) } else if mkdir(dst.path, 0o700) != 0 { throw OperationError("“\(dst.lastPathComponent)”: \(String(cString: strerror(errno))).") }
-            pool.folders.append((dst, a))
+            pool.began = true; pool.folders.append((dst, a)); pool.copied.add(src, a)
             if isRemote(src) {
                 for x in try with(src, again: true, { try $0.list($1) }) { try tree(child(src, x.name), x.attributes, child(dst, x.name), pool) }
             } else {
@@ -213,8 +220,9 @@ enum Remote {
         } else if a.isLink {
             let target = isRemote(src) ? try with(src) { try $0.readLink($1) } : try FileManager.default.destinationOfSymbolicLink(atPath: src.path)
             if isRemote(dst) { try with(dst) { try $0.link($1, to: target) } } else { try FileManager.default.createSymbolicLink(atPath: dst.path, withDestinationPath: target) }
+            pool.began = true; pool.copied.add(src, a)
             pool.job.advance(Int64(clamping: a.size ?? 0))
-        } else if a.isFile { try pool.add { try file(src, a, dst, pool) } } else { throw OperationError("“\(src.lastPathComponent)” is not a file that can be copied.") }
+        } else if a.isFile { pool.copied.add(src, a); try pool.add { try file(src, a, dst, pool) } } else { throw OperationError("“\(src.lastPathComponent)” is not a file that can be copied.") }
     }
     /// Date and permissions; a server that does not take them is no reason to fail.
     private static func finish(_ dst: URL, _ a: SFTP.Attributes) {
@@ -228,16 +236,31 @@ enum Remote {
     /// One file. When the connection breaks, a new one goes on where the old one stopped.
     private static func file(_ src: URL, _ a: SFTP.Attributes, _ dst: URL, _ pool: Pool) throws {
         pool.job.file(src.lastPathComponent)
-        var done: UInt64 = 0, tries = 0, made = false
+        var a = a, done: UInt64 = 0, tries = 0, made = false, resumed = false
+        defer { if made { pool.began = true } }
         while true {
             let before = done
-            do { try pump(src, a, dst, &done, &made, pool); break } catch let e as SFTP.Lost {
+            do {
+                try pump(src, a, dst, &done, &made, pool)
+                if !resumed { break }; if try !changed(src, &a) { break }
+                tries += 1; if tries > 4 { throw OperationError("“\(src.lastPathComponent)” keeps changing while it is copied.") }
+            } catch let e as SFTP.Lost {
                 if done > before { tries = 0 }
                 tries += 1; if tries > 4 { throw e }
                 for _ in 0..<(tries * 5) { try pool.check(); usleep(200_000) }
+                resumed = true
+                // Two halves of different versions make no file.
+                do { if try !changed(src, &a) { continue } } catch is SFTP.Lost { continue }
             }
+            pool.job.advance(-Int64(done)); done = 0
         }
         if !isRemote(dst) { finish(dst, a) }
+    }
+    private static func changed(_ src: URL, _ a: inout SFTP.Attributes) throws -> Bool {
+        let now: SFTP.Attributes
+        if isRemote(src) { guard let x = try attributes(src) else { throw OperationError("“\(src.lastPathComponent)” does not exist any more.") }; now = x } else { now = try local(src) }
+        if now.size == a.size, now.modified == a.modified { return false }
+        a = now; return true
     }
     private static func pump(_ src: URL, _ a: SFTP.Attributes, _ dst: URL, _ done: inout UInt64, _ made: inout Bool, _ pool: Pool) throws {
         let size = a.size ?? 0
@@ -261,7 +284,7 @@ enum Remote {
         if isRemote(dst) {
             try with(dst) { s, p in
                 // "new" the first time only: later the unfinished file is our own.
-                let h = try s.open(p, made ? .write : [.write, .create, .new], mode: 0o600); made = true
+                let h = try s.open(p, !made ? [.write, .create, .new] : done == 0 ? [.write, .create, .empty] : .write, mode: 0o600); made = true
                 if sameServer(src, dst), s.canCopy {
                     // The server copies by itself; in parts, so that it can be stopped.
                     let r = try s.open(split(src)!.path, .read); defer { s.drop(r) }
@@ -283,7 +306,7 @@ enum Remote {
             if !made { let fd = open(dst.path, O_WRONLY | O_CREAT | O_EXCL, 0o600); guard fd >= 0 else { throw OperationError("“\(dst.lastPathComponent)”: \(String(cString: strerror(errno))).") }; close(fd); made = true }
             let f = try FileHandle(forWritingTo: dst)
             do {
-                try f.seek(toOffset: done)
+                try f.truncate(atOffset: done); try f.seek(toOffset: done)
                 try from(done) { next in while let d = try next() { try pool.check(); try f.write(contentsOf: d); done += UInt64(d.count); pool.job.advance(Int64(d.count)) } }
                 try f.close()
             } catch { try? f.close(); throw error }
@@ -298,10 +321,47 @@ enum Remote {
         do {
             try copy(local, to: new, job: job)
             try with(real) { s, p in
+                // The owner first: changing it can take permissions away.
+                if let o = old, o.uid != nil { try? s.set(SFTP.Attributes(uid: o.uid, gid: o.gid), split(new)!.path) }
                 if let m = old?.mode { try? s.set(SFTP.Attributes(mode: m & 0o7777), split(new)!.path) }
-                if s.canReplace { try s.rename(split(new)!.path, to: p, over: true) } else { if old != nil { try s.remove(p, folder: false) }; try s.rename(split(new)!.path, to: p) }
+                if s.canReplace { try s.rename(split(new)!.path, to: p, over: true) } else if old == nil { try s.rename(split(new)!.path, to: p) } else {
+                    let away = split(new)!.path + ".old"
+                    try s.rename(p, to: away)
+                    do { try s.rename(split(new)!.path, to: p) } catch { try? s.rename(away, to: p); throw error }
+                    try? s.remove(away, folder: false)
+                }
             }
         } catch { if (try? attributes(new)) != nil, !(error is SFTP.Lost) { try? remove(new) }; throw error }
+    }
+}
+
+/// What a copy has read, so that a move removes just that: a file that came or changed in the meantime stays.
+struct Copied {
+    private var files: [(URL, SFTP.Attributes)] = [], folders: [URL] = []
+    mutating func add(_ u: URL, _ a: SFTP.Attributes) { if a.isFolder { folders.append(u) } else { files.append((u, a)) } }
+    func removeOriginals() throws {
+        var kept: String?
+        func same(_ x: SFTP.Attributes, _ a: SFTP.Attributes) -> Bool { x.size == a.size && x.modified == a.modified && x.isLink == a.isLink }
+        guard let first = folders.first ?? files.first?.0 else { return }
+        if Remote.isRemote(first) {
+            try Remote.with(first) { s, _ in
+                func path(_ u: URL) -> String { Remote.split(u)!.path }
+                for from in stride(from: 0, to: files.count, by: 100) {
+                    let part = files[from..<min(files.count, from + 100)], now = try part.map { try s.ask(attributes: path($0.0)) }
+                    var gone: [SFTP.Pending] = []
+                    for ((u, a), n) in zip(part, now) { var x = try n.expect(105); if same(try x.attributes(), a) { gone.append(try s.ask(remove: path(u), folder: false)) } else { kept = kept ?? u.lastPathComponent } }
+                    try gone.forEach { try $0.done() }
+                }
+                if let k = kept { throw OperationError("“\(k)” was changed in the meantime.") }
+                for u in folders.reversed() { do { try s.remove(path(u), folder: true) } catch is SFTP.Refused { throw OperationError("Something new is in “\(u.lastPathComponent)”, or it is protected.") } }
+            }
+            return
+        }
+        func say(_ u: URL) -> Error { OperationError("“\(u.lastPathComponent)”: \(String(cString: strerror(errno))).") }
+        for (u, a) in files { if same(try Remote.local(u), a) { if unlink(u.path) != 0 { throw say(u) } } else { kept = kept ?? u.lastPathComponent } }
+        if let k = kept { throw OperationError("“\(k)” was changed in the meantime.") }
+        // Finder leaves its notes in every folder that it shows.
+        for u in folders.reversed() where rmdir(u.path) != 0 { if errno == ENOTEMPTY { unlink(u.path + "/.DS_Store") }; if rmdir(u.path) != 0 { throw say(u) } }
     }
 }
 
@@ -363,16 +423,18 @@ final class Connection {
         args += ["-s", "--", server.host, "sftp"]
         var env = ProcessInfo.processInfo.environment
         env["SSH_ASKPASS"] = dir + "/ask"; env["SSH_ASKPASS_REQUIRE"] = "force"; env["DISPLAY"] = env["DISPLAY"] ?? ":0"; env["LC_ALL"] = "C"
-        var keep: [String: String] = [:], tried: Set<String> = [], gaveUp = false
+        var keep: [String: String] = [:], tried: Set<String> = [], refused: Set<String> = [], gaveUp = false
         desk.onPrompt = { [self] prompt in
             let secret = !prompt.contains("yes/no"), id = Self.id(prompt)
             if secret, tried.insert(id).inserted, let k = known[id] ?? Keys.read(server, id) { known[id] = k; return k }
-            guard let a = Self.ask(server, prompt, secret) else { gaveUp = true; return nil }
+            let again = secret && refused.contains(id)
+            if secret { refused.insert(id) }
+            guard let a = Self.ask(server, (again ? "That was not accepted. Try again.\n\n" : "") + prompt, secret) else { gaveUp = true; return nil }
             if secret { known[id] = a.answer; keep[id] = a.keep ? a.answer : nil }
             return a.answer
         }
         do {
-            let s = try SFTP(tool: Self.tool, arguments: args, environment: env)
+            let s = try SFTP(tool: Self.tool, arguments: args, environment: env, asking: { desk.isAsking })
             for (id, a) in keep { Keys.write(server, id, a) }
             if first { master = s }
             state.lock(); let late = closed; state.unlock(); if late { s.close(); throw SFTP.Lost(message: "The server was disconnected.") }
@@ -387,7 +449,8 @@ final class Connection {
     /// The server chooses the words, so one-time codes are not mixed up with passwords.
     private static func id(_ prompt: String) -> String {
         let p = prompt.lowercased()
-        return p.contains("passphrase for key") ? prompt : p.contains("password") && !p.contains("one-time") && !p.contains("otp") ? "password" : UUID().uuidString
+        // The words name the account. That matters with a jump host, which must not get the password of the server behind it.
+        return p.contains("passphrase for key") || p.contains("password") && p.contains("@") && !p.contains("one-time") && !p.contains("otp") ? prompt : UUID().uuidString
     }
     /// A folder that only this user can open. Its path is short: a socket allows about 100 letters.
     private func place() throws -> String {
@@ -403,6 +466,7 @@ final class Connection {
         var onPrompt: (String) -> String? = { _ in nil }
         private let questions: Int32, answers: Int32
         private var stop = false
+        private(set) var isAsking = false
         private let ended = DispatchSemaphore(value: 0)
         init(_ dir: String) throws {
             for n in ["q", "a"] { unlink("\(dir)/\(n)"); guard mkfifo("\(dir)/\(n)", 0o600) == 0 else { throw OperationError("No pipe: \(String(cString: strerror(errno)))") } }
@@ -422,6 +486,7 @@ final class Connection {
                 text += buffer[..<n]
                 while let end = text.firstIndex(of: 1) {
                     let q = String(decoding: text[..<end], as: UTF8.self); text.removeSubrange(...end)
+                    isAsking = true; defer { isAsking = false }
                     let a = Array(((onPrompt(q).map { "+" + $0.replacingOccurrences(of: "\n", with: "") } ?? "-") + "\n").utf8)
                     _ = write(answers, a, a.count)
                 }
@@ -443,7 +508,9 @@ final class Connection {
             let field = NSSecureTextField(frame: NSRect(x: 0, y: 28, width: 300, height: 24)), keep = NSButton(checkboxWithTitle: "Remember in my keychain", target: nil, action: nil), box = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 54))
             keep.frame = NSRect(x: 0, y: 0, width: 300, height: 20); box.addSubview(field); box.addSubview(keep); field.setAccessibilityLabel("Password")
             a.messageText = "Connect to “\(s.key)”"; a.informativeText = prompt.trimmingCharacters(in: .whitespacesAndNewlines); a.accessoryView = box
-            a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel"); a.window.initialFirstResponder = field
+            a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel"); a.layout(); a.window.initialFirstResponder = field
+            // The alert takes the keyboard for itself while it opens.
+            RunLoop.main.perform(inModes: [.modalPanel]) { a.window.makeFirstResponder(field) }
             keep.isHidden = Self.id(prompt).count == 36
             return a.runModal() == .alertFirstButtonReturn ? (field.stringValue, keep.state == .on) : nil
         }

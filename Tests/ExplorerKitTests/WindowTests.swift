@@ -456,7 +456,7 @@ final class WindowTests: WindowCase {
     func testViewerAndEditor() throws {
         var said: [String] = [], reply = [Int](); let ask = FileWindow.ask; FileWindow.ask = { t, _, _ in said.append(t); return reply.isEmpty ? 0 : reply.removeFirst() }; defer { FileWindow.ask = ask }
         put("Documents/notes.txt", (1...60).map { "Line \($0): some words, and a number \($0 * 7)" }.joined(separator: "\n")); let old = window!
-        select("notes.txt"); vc.viewFile(nil); let w = try XCTUnwrap(FileWindow.all.first); XCTAssertEqual(w.mode, .text); XCTAssertFalse(w.text.isEditable); window = w.window; window.appearance = NSAppearance(named: .aqua); settle(0.3); picture("viewer")
+        select("notes.txt"); vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; let w = try XCTUnwrap(FileWindow.all.first); XCTAssertEqual(w.mode, .text); XCTAssertFalse(w.text.isEditable); window = w.window; window.appearance = NSAppearance(named: .aqua); settle(0.3); picture("viewer")
         w.show(.bytes); settle(0.2); picture("hex"); XCTAssertTrue(w.pages.page()[0].text.contains("4c 69 6e 65"), w.pages.page()[0].text); w.show(.text)
         w.startEditing(nil); XCTAssertTrue(w.text.isEditable); w.text.insertText("Hello\n", replacementRange: NSRange(location: 0, length: 0)); settle(0.4); XCTAssertTrue(w.status.stringValue.hasPrefix("Line 2 of 61"), w.status.stringValue); picture("editor"); window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("editor-dark"); window = old
         reply = [1]; w.window.performClose(nil); XCTAssertEqual(FileWindow.all.count, 1, "stayed"); w.saveFile(nil); XCTAssertTrue(text("Documents/notes.txt")?.hasPrefix("Hello\nLine 1") == true); XCTAssertFalse(w.isChanged)
@@ -464,11 +464,13 @@ final class WindowTests: WindowCase {
         settle(1.1); put("Documents/notes.txt", "other"); w.text.insertText("x", replacementRange: NSRange(location: 0, length: 0)); reply = [0]; XCTAssertFalse(w.store()); XCTAssertEqual(text("Documents/notes.txt"), "other")
         reply = [2]; w.window.performClose(nil); wait { FileWindow.all.isEmpty }; XCTAssertEqual(text("Documents/notes.txt"), "other")
         // Bytes are not edited, and pictures are shown.
-        try Data([1, 0, 255] + (0..<5000).map { UInt8(truncatingIfNeeded: $0) }).write(to: at("Documents/data.bin")); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "data.bin" } }; said = []; reply = [0]; select("data.bin"); vc.editFile(nil); XCTAssertEqual(said.count, 1); XCTAssertEqual(FileWindow.all.first?.mode, .bytes); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
-        select("photo.jpg"); vc.viewFile(nil); XCTAssertEqual(FileWindow.all.first?.mode, .preview); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
+        try Data([1, 0, 255] + (0..<5000).map { UInt8(truncatingIfNeeded: $0) }).write(to: at("Documents/data.bin")); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "data.bin" } }; said = []; reply = [0]; select("data.bin"); vc.editFile(nil); wait { !FileWindow.all.isEmpty && said.count == 1 }; XCTAssertEqual(said.count, 1); XCTAssertEqual(FileWindow.all.first?.mode, .bytes); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
+        select("photo.jpg"); vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; XCTAssertEqual(FileWindow.all.first?.mode, .preview); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
+        // A pipe has no contents and must not stop the app.
+        mkfifo(at("Documents/pipe").path, 0o600); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "pipe" } }; said = []; select("pipe"); vc.viewFile(nil); wait { said.count == 1 }; XCTAssertTrue(FileWindow.all.isEmpty)
         // A large one opens at once.
         let log = String(repeating: "2026-01-01 12:00:00 something happened on the server\n", count: 400_000); try log.write(to: at("Documents/server.log"), atomically: true, encoding: .utf8); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "server.log" } }
-        select("server.log"); let t = Date(); vc.viewFile(nil); let l = try XCTUnwrap(FileWindow.all.first); print("REAL 21 MB log opened in", Date().timeIntervalSince(t)); XCTAssertFalse(l.pages.isHidden); l.pages.go(to: Int.max / 2); XCTAssertGreaterThan(l.pages.top, 20_000_000); window = l.window; settle(0.2); picture("large-log"); window = old; l.window.close(); wait { FileWindow.all.isEmpty }
+        select("server.log"); let t = Date(); vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; let l = try XCTUnwrap(FileWindow.all.first); print("REAL 21 MB log opened in", Date().timeIntervalSince(t)); XCTAssertFalse(l.pages.isHidden); l.pages.go(to: Int.max / 2); XCTAssertGreaterThan(l.pages.top, 20_000_000); window = l.window; settle(0.2); picture("large-log"); window = old; l.window.close(); wait { FileWindow.all.isEmpty }
     }
     func testFunctionKeys() throws {
         let d = UserDefaults(suiteName: "explorer-keys")!; d.removePersistentDomain(forName: "explorer-keys"); FKeys.defaults = d; defer { FKeys.defaults = .standard }

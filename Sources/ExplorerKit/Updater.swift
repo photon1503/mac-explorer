@@ -91,7 +91,8 @@ final class Updater: NSObject {
             DispatchQueue.main.async {
                 self.working = false; self.say(nil)
                 switch result {
-                case .success: self.restart(app)
+                // Not from within this block: quitting may wait for others like it.
+                case .success: RunLoop.main.perform(inModes: [.common]) { self.restart(app) }
                 case .failure(let e): self.tell("The update could not be installed.", e.localizedDescription, page: true)
                 }
             }
