@@ -48,7 +48,7 @@ enum Files {
     static func list(_ dir: URL) throws -> [FileItem] {
         if isComputer(dir) { return Place.all().filter(\.inComputer).map(\.item) }
         // Asking for all details at once matters on network shares.
-        try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
+        return try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
             .map { item(child(dir, $0.lastPathComponent), known: $0) }
     }
 
