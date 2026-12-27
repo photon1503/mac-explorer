@@ -71,27 +71,30 @@ jobs:
       - name: Real keys and clicks
         run: |
           say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
-          names() { sleep 1.5; echo "REAL $1: $(say 'get name of every window')"; screencapture -x "app/real-$1.png"; }
-          say 'set frontmost to true'; names start
-          say 'keystroke "t" using command down'; sleep 1; say 'key code 125'; say 'key code 36'; names newtab-letters
-          at=$(say 'get position of window 1'); x=${at%%,*}; y=${at##*, }; say "click at {$((x+150)), $((y+18))}" >/dev/null; names click-first-tab
-          say 'key code 48 using control down'; names control-tab
-          say 'key code 48 using {control down, shift down}'; names control-shift-tab
-          say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space
-          say 'key code 49'; names space-again
-          say 'keystroke "w" using command down'; names close-tab
+          names() { sleep 1.5; got=$(say 'get name of every window'); echo "REAL $1: $got"; screencapture -x "app/real-$1.png"; [[ "$got" == $2 ]] || { echo "error: expected $2"; exit 1; }; }
+          say 'set frontmost to true'; names start 'demo*'
+          say 'keystroke "t" using command down'; sleep 1; say 'key code 125'; say 'key code 36'; names newtab-letters 'Letters*'
+          at=$(say 'get position of window 1'); x=${at%%,*}; y=${at##*, }; say "click at {$((x+150)), $((y+18))}" >/dev/null; names click-first-tab 'demo*'
+          say 'key code 48 using control down'; names control-tab 'Letters*'
+          say 'key code 48 using {control down, shift down}'; names control-shift-tab 'demo*'
+          say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space 'Quick Look*'
+          say 'key code 49'; names space-again 'demo*'
+          say 'keystroke "w" using command down'; names close-tab 'Letters*'
       - name: Update an old copy to the latest release
         run: |
           pkill -x SimpleExplorer; sleep 1
           mkdir -p /tmp/old && ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
           old="/tmp/old/Simple Explorer.app"; version() { plutil -extract CFBundleShortVersionString raw "$old/Contents/Info.plist"; }
           plutil -replace CFBundleShortVersionString -string 0.9 "$old/Contents/Info.plist" && codesign --force --sign - "$old"
-          open -n "$old" --args --install-update; sleep 2; first=$(pgrep -x SimpleExplorer)
-          for i in $(seq 30); do sleep 2; now=$(pgrep -x SimpleExplorer || true); [ "$(version)" != 0.9 ] && [ -n "$now" ] && [ "$now" != "$first" ] && break; done
-          echo "UPDATED 0.9 to $(version), process $first to $now"; screencapture -x app/updated.png || true
-          [ "$(version)" != 0.9 ] && [ -n "$now" ] && [ "$now" != "$first" ]
+          open -n "$old" --args --install-update
+          # Only the first process has that argument; the restarted app runs without it.
+          restarted() { [ "$(version)" != 0.9 ] && pgrep -x SimpleExplorer >/dev/null && ! pgrep -f -- "SimpleExplorer --install-update" >/dev/null; }
+          for i in $(seq 60); do sleep 1; restarted && break; done
+          echo "UPDATED 0.9 to $(version): $(ps -axo pid,etime,args | grep "[M]acOS/SimpleExplorer")"; screencapture -x app/updated.png || true
+          restarted
           codesign --verify --strict "$old"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: SimpleExplorer
           path: app
