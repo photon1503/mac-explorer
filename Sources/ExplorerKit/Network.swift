@@ -41,7 +41,7 @@ enum Network {
             if !urls.isEmpty { return .mounted(urls) }
         }
         if status == ECANCELED || status == -128 { return .cancelled }
-        return .failed(OperationError(explain(status)))
+        return .failed(OperationError(explain(status) + "\n\n(Error \(status))"))
     }
     private static func explain(_ status: Int32) -> String {
         switch status {
@@ -50,7 +50,7 @@ enum Network {
         case EHOSTUNREACH, EHOSTDOWN, ETIMEDOUT, ECONNREFUSED, ENETUNREACH:
             return "The server does not answer. Check its name, and that both computers are in the same network.\n\nIf macOS is blocking access, turn on Simple Explorer under System Settings > Privacy & Security > Local Network."
         case let s where s > 0: return String(cString: strerror(s)) + "."
-        default: return "The server refused the connection (error \(status))."
+        default: return "The server refused the connection."
         }
     }
 

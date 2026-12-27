@@ -88,12 +88,14 @@ final class WindowTests: TempCase {
             HoverScrollView.pointer = { _ in nil }; list.scroll(.zero); XCTAssertEqual(lit().count, 0, name)
         }
         check(vc.table, "list"); XCTAssertTrue(vc.selection.isEmpty)
-        check(vc.tree.outline, "tree")
+        let disk = vc.tree.roots.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
+        XCTAssertGreaterThan(vc.tree.outline.frame.height, vc.tree.scroll.contentSize.height + 90); check(vc.tree.outline, "tree")
         vc.mediumIcons(nil); settle(); check(vc.icons, "icons")
     }
     func testTreeFollowsAndKeepsItsPlace() {
         let o = vc.tree.outline
         func marked() -> String? { (o.item(atRow: o.selectedRow) as? TreeNode)?.url.path }
+        vc.toggleHidden(nil) // the temporary folder is below a hidden one
         wait("marks") { marked() == self.at("Documents").path }
         vc.open(at("Documents/Letters")); wait("follows") { marked() == self.at("Documents/Letters").path }
         o.scroll(.zero); settle(0.2); let y = o.visibleRect.minY
@@ -130,7 +132,7 @@ final class WindowTests: TempCase {
         XCTAssertFalse(vc.tree.places.first { $0.url.path == "/" }!.canEject)
         let v = vc.tree.places.first { $0.title == "ExplorerTest" }!.url
         vc.open(v); settle(); XCTAssertEqual(vc.ejectable, v); picture("disk")
-        vc.ejectDisk(nil); wait("ejected") { !self.vc.tree.places.contains { $0.title == "ExplorerTest" } }
+        let t = Date(); vc.ejectDisk(nil); for _ in 0..<3 where vc.note != nil { settle(8); print("EJECTING", Date().timeIntervalSince(t), vc.note ?? "done", asked) }; wait("ejected") { !self.vc.tree.places.contains { $0.title == "ExplorerTest" } }
         XCTAssertFalse(Files.isFolder(v)); XCTAssertEqual(asked, []); XCTAssertNotEqual(vc.folder.path, v.path)
     }
     /// Needs a file server: SMB_TEST=smb://name:password@localhost/share
@@ -138,6 +140,7 @@ final class WindowTests: TempCase {
         guard let s = ProcessInfo.processInfo.environment["SMB_TEST"] else { throw XCTSkip("no file server given") }
         vc.mount = { Network.mount($0, open: [kNAUIOptionKey: kNAUIOptionNoUI], options: [kNetFSAllowLoopbackKey: true]) }
         vc.askAddress = { _ in s }
+        print("RAW", Network.mount(Network.address(s)!, open: [kNAUIOptionKey: kNAUIOptionNoUI], options: [kNetFSAllowLoopbackKey: true]))
         vc.connectToServer(nil); wait("connect") { self.vc.note == nil }
         XCTAssertEqual(asked, []); XCTAssertTrue(vc.folder.path.hasPrefix("/Volumes/"), vc.folder.path); let share = vc.folder
         print("SERVERS", vc.defaults.stringArray(forKey: "servers") ?? []); XCTAssertEqual(vc.ejectable, share)
