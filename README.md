@@ -119,10 +119,6 @@ in your local network. Without that permission no servers appear.
 
 Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
 
-## web/
-
-`web/index.html` is an earlier version that runs as a Claude artifact, not needed for the app.
-
 ## License
 
 [MIT](LICENSE), © 2026 Gerald Hitz

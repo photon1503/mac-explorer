@@ -30,7 +30,9 @@ enum About {
             return g
         })
         lists.alignment = .top; lists.spacing = 32
-        let all = NSStackView(views: [top, label("Keyboard shortcuts", 14, NSColor.pair(0x1E3287, 0x8FB8FF)), lists])
+        let notice = label("Not affiliated with or endorsed by Microsoft.\nMicrosoft and Windows are trademarks of the Microsoft group of companies.", 11, Theme.dim)
+        let all = NSStackView(views: [top, label("Keyboard shortcuts", 14, NSColor.pair(0x1E3287, 0x8FB8FF)), lists, notice])
+        all.setCustomSpacing(20, after: lists)
         all.orientation = .vertical; all.alignment = .leading; all.spacing = 12; all.setCustomSpacing(20, after: top)
         all.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 24, right: 24); all.translatesAutoresizingMaskIntoConstraints = false
         let back = FillView(Theme.window); back.addSubview(all)
