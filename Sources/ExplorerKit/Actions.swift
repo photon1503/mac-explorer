@@ -1,0 +1,391 @@
+import AppKit
+
+/// What the ribbon, the menus and the keys do.
+extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearchFieldDelegate {
+    func report(_ title: String, _ error: Error) { _ = ask(title, Self.explain(error), ["OK"], false) }
+
+    /// Runs file work in the background, then shows its result.
+    private func work(_ title: String, in dir: URL?, _ job: @escaping () -> Operations.Outcome, then: ((Operations.Outcome) -> Void)? = nil) {
+        guard !busy else { return }
+        setBusy(true)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let out = job()
+            DispatchQueue.main.async {
+                if !out.moves.isEmpty { Self.undoLog.append(out.moves) }
+                self.setBusy(false)
+                if let e = out.error { self.report(title, e) }
+                let here = dir?.path == self.folder.path ? out.created.map(\.lastPathComponent) : []
+                self.open(self.folder, select: here.isEmpty ? nil : here)
+                then?(out)
+            }
+        }
+    }
+
+    func transfer(_ files: [URL], to dir: URL, move: Bool, then: ((Operations.Outcome) -> Void)? = nil) {
+        let verb = move ? "Moving" : "Copying"
+        work(move ? "Not everything was moved." : "Not everything was copied.", in: dir, {
+            Operations.transfer(files, to: dir, move: move, progress: { i, name in
+                DispatchQueue.main.async { if self.busy { self.status.stringValue = "\(verb) \(i) of \(files.count): \(name)" } }
+            }, clash: { name, more in
+                DispatchQueue.main.sync {
+                    let a = self.ask("This folder already has an item named “\(name)”.", "If you replace it, the existing one goes to the Trash.",
+                                     ["Keep Both", "Replace", "Skip", "Cancel"], more)
+                    return ([.keepBoth, .replace, .skip, .cancel][min(max(a.0, 0), 3)], a.all)
+                }
+            })
+        }, then: then)
+    }
+
+    // MARK: Clipboard, shared with Finder and other apps
+    var canPaste: Bool { !busy && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) }
+
+    private func put(cut: Bool) {
+        let urls = selection.map(\.url)
+        guard !urls.isEmpty else { return }
+        let p = NSPasteboard.general
+        p.clearContents(); p.writeObjects(urls as [NSURL])
+        Self.cut = cut ? (p.changeCount, urls) : nil
+        arrange()
+    }
+    @objc func copy(_ sender: Any?) { put(cut: false) }
+    @objc func cut(_ sender: Any?) { put(cut: true) }
+    @objc func paste(_ sender: Any?) {
+        guard canPaste else { return }
+        let p = NSPasteboard.general, move = Self.cut?.change == p.changeCount
+        transfer(DragTypes.files(p), to: folder, move: move) { _ in
+            // Cut files can be pasted once.
+            if move, Self.cut?.change == p.changeCount { p.clearContents(); Self.cut = nil; self.update() }
+        }
+    }
+    @objc func copyPath(_ sender: Any?) {
+        let p = NSPasteboard.general, s = selection
+        p.clearContents(); p.setString(s.isEmpty ? folder.path : s.map(\.url.path).joined(separator: "\n"), forType: .string)
+        update()
+    }
+
+    @objc func undo(_ sender: Any?) {
+        guard !busy, let last = Self.undoLog.popLast() else { return }
+        work("Undo did not finish.", in: last.first.map { Files.parent($0.from) }, { Operations.undo(last) })
+    }
+
+    @objc func pasteShortcut(_ sender: Any?) {
+        guard canPaste else { return }
+        let files = DragTypes.files(.general), dir = folder
+        work("Not every shortcut was made.", in: dir, { Operations.link(files, in: dir) })
+    }
+
+    // MARK: Ribbon menus
+    /// Opens a menu below the button that was pressed.
+    private func drop(_ menu: NSMenu, below sender: Any?) {
+        guard let v = sender as? NSView else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: v.isFlipped ? v.bounds.height + 2 : -2), in: v)
+    }
+    func folderMenu(_ action: Selector) -> NSMenu {
+        let m = NSMenu()
+        for u in Self.recent where u.path != folder.path {
+            let i = m.addItem(withTitle: u.path == "/" ? "/" : u.lastPathComponent, action: action, keyEquivalent: "")
+            i.target = self; i.representedObject = u; i.toolTip = u.path; i.image = Theme.folder
+        }
+        return m
+    }
+    @objc func historyMenu(_ sender: Any?) { drop(folderMenu(#selector(openRecent(_:))), below: sender) }
+    @objc private func openRecent(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { open(u) } }
+    @objc func moveTo(_ sender: Any?) { sendMenu(#selector(moveToFolder(_:)), sender) }
+    @objc func copyTo(_ sender: Any?) { sendMenu(#selector(copyToFolder(_:)), sender) }
+    private func sendMenu(_ action: Selector, _ sender: Any?) {
+        let m = folderMenu(action)
+        if !m.items.isEmpty { m.addItem(.separator()) }
+        m.addItem(withTitle: "Choose location…", action: action, keyEquivalent: "").target = self
+        drop(m, below: sender)
+    }
+    @objc func moveToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: true) }
+    @objc func copyToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: false) }
+    private func send(to dir: URL?, move: Bool) {
+        let files = selection.map(\.url)
+        if let dir = dir { transfer(files, to: dir, move: move); return }
+        let p = NSOpenPanel()
+        p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
+        p.prompt = move ? "Move" : "Copy"; p.message = "Choose a folder."; p.directoryURL = folder
+        if p.runModal() == .OK, let u = p.url { transfer(files, to: Files.clean(u), move: move) }
+    }
+    @objc func fileMenu(_ sender: Any?) {
+        let m = NSMenu()
+        m.addItem(withTitle: "Open New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "n")
+        m.addItem(withTitle: "Open New Tab", action: #selector(AppDelegate.newTab(_:)), keyEquivalent: "t")
+        m.addItem(withTitle: "Open in Terminal", action: #selector(openTerminal(_:)), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        drop(m, below: sender)
+    }
+    @objc func openWithMenu(_ sender: Any?) { let m = NSMenu(); m.autoenablesItems = false; fillOpenWith(m); drop(m, below: sender) }
+    @objc func sortMenu(_ sender: Any?) {
+        let m = NSMenu()
+        for (key, title) in [(Sorting.Key.name, "Name"), (.date, "Date modified"), (.type, "Type"), (.size, "Size")] {
+            let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = key.rawValue; i.state = sort.key == key ? .on : .off
+        }
+        m.addItem(.separator())
+        for (up, title) in [(true, "Ascending"), (false, "Descending")] {
+            let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = up; i.state = sort.ascending == up ? .on : .off
+        }
+        drop(m, below: sender)
+    }
+    @objc func sortBy(_ sender: NSMenuItem) {
+        // The table reports the change, which sorts and saves it.
+        table.sortDescriptors = [NSSortDescriptor(key: sender.representedObject as? String ?? sort.key.rawValue, ascending: sender.representedObject as? Bool ?? sort.ascending)]
+        ribbon.update()
+    }
+
+    @objc func selectAllItems(_ sender: Any?) { table.selectAll(nil); focusList() }
+    @objc func selectNone(_ sender: Any?) { table.deselectAll(nil); focusList() }
+    @objc func invertSelection(_ sender: Any?) {
+        table.selectRowIndexes(IndexSet(items.indices).subtracting(table.selectedRowIndexes), byExtendingSelection: false); focusList()
+    }
+
+    // MARK: Sharing
+    @objc func shareItems(_ sender: Any?) {
+        let v = sender as? NSView ?? listView
+        NSSharingServicePicker(items: selection.map(\.url)).show(relativeTo: v.bounds, of: v, preferredEdge: .minY)
+    }
+    private func share(_ name: NSSharingService.Name, _ what: String) {
+        let files = selection.map(\.url)
+        guard let s = NSSharingService(named: name), s.canPerform(withItems: files) else { _ = ask("\(what) is not available for these items.", "", ["OK"], false); return }
+        s.perform(withItems: files)
+    }
+    @objc func emailItems(_ sender: Any?) { share(.composeEmail, "Email") }
+    @objc func airDropItems(_ sender: Any?) { share(.sendViaAirDrop, "AirDrop") }
+    var zips: [URL] { selection.filter { $0.name.lowercased().hasSuffix(".zip") }.map(\.url) }
+    @objc func zipItems(_ sender: Any?) {
+        let files = selection.map(\.url), dir = folder
+        work("The zip file could not be made.", in: dir, { Operations.zip(files, in: dir) })
+        if busy { status.stringValue = "Compressing…" }
+    }
+    @objc func unzipItems(_ sender: Any?) {
+        let files = zips, dir = folder
+        work("The zip file could not be unpacked.", in: dir, { Operations.unzip(files, in: dir) })
+        if busy { status.stringValue = "Extracting…" }
+    }
+    @objc func editText(_ sender: Any?) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return }
+        launch(selection.filter { !$0.isFolder && !$0.isPackage }.map(\.url), with: app)
+    }
+
+    // MARK: Changing files
+    @objc func deleteItems(_ sender: Any?) {
+        let s = selection
+        guard !s.isEmpty, !busy else { return }
+        let what = s.count == 1 ? "“\(s[0].name)”" : "these \(s.count) items"
+        if ask("Move \(what) to the Trash?", "", ["Delete", "Cancel"], false).0 == 0 { trash(s.map(\.url)) }
+    }
+    func trash(_ urls: [URL]) {
+        work("Not everything was moved to the Trash.", in: nil, {
+            var out = Operations.Outcome()
+            do { for u in urls { try Operations.trash(u) } } catch { out.error = error }
+            return out
+        })
+    }
+    @objc func newFolder(_ sender: Any?) { create { try Operations.newFolder(in: $0) } }
+    @objc func newTextFile(_ sender: Any?) { create { try Operations.newTextFile(in: $0) } }
+    private func create(_ make: (URL) throws -> URL) {
+        guard !busy else { return }
+        do {
+            let url = try make(folder)
+            clearSearch()
+            renameWhenShown(url, tries: 40)
+        } catch { report("The item could not be created.", error) }
+    }
+    private func renameWhenShown(_ url: URL, tries: Int) {
+        if tries == 40 { open(folder, select: [url.lastPathComponent]) }
+        if items.contains(where: { $0.name == url.lastPathComponent }) { beginRename(url) }
+        else if tries > 0, folder.path == Files.parent(url).path {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.renameWhenShown(url, tries: tries - 1) }
+        }
+    }
+
+    @objc func renameItem(_ sender: Any?) { if let s = selection.first, !busy { beginRename(s.url) } }
+    func beginRename(_ url: URL) {
+        guard renaming == nil, let row = items.firstIndex(where: { $0.url.path == url.path }) else { return }
+        table.selectRowIndexes([row], byExtendingSelection: false); table.scrollRowToVisible(row)
+        let field: NSTextField?
+        if layout == .details {
+            field = (table.view(atColumn: table.column(withIdentifier: .init("name")), row: row, makeIfNecessary: true) as? NameCell)?.textField
+        } else {
+            icons.scrollToItems(at: [IndexPath(item: row, section: 0)], scrollPosition: .nearestHorizontalEdge); icons.layoutSubtreeIfNeeded()
+            field = icons.item(at: row)?.textField
+        }
+        guard let field = field else { return }
+        renaming = (field, items[row].url, false)
+        field.isEditable = true; field.delegate = self
+        field.drawsBackground = true; field.backgroundColor = Theme.window
+        guard view.window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else { endRename(); return }
+        editor.selectedRange = NSRange(location: 0, length: (Files.split(url.lastPathComponent, isFolder: items[row].isFolder).stem as NSString).length)
+    }
+    private func endRename() { renaming?.field.isEditable = false; renaming?.field.drawsBackground = false; renaming = nil }
+
+    public func controlTextDidEndEditing(_ note: Notification) {
+        guard let r = renaming, note.object as? NSTextField === r.field else { return }
+        let name = r.field.stringValue, old = r.url.lastPathComponent
+        endRename()
+        r.field.stringValue = old
+        DispatchQueue.main.async {
+            if [NSTextMovement.return, .cancel].map(\.rawValue).contains(note.userInfo?["NSTextMovement"] as? Int ?? -1) || r.cancelled { self.focusList() }
+            guard !r.cancelled, name != old, !name.isEmpty else { return }
+            do {
+                let to = try Operations.rename(r.url, to: name)
+                Self.undoLog.append([(r.url, to)])
+                self.open(self.folder, select: Files.parent(to).path == self.folder.path ? [to.lastPathComponent] : nil, focusList: false)
+            } catch { self.report("“\(old)” could not be renamed.", error) }
+        }
+    }
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        if control === filter {
+            if command == #selector(insertNewline(_:)) || command == #selector(moveDown(_:)) {
+                focusList()
+                if !items.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
+                return true
+            }
+            return false
+        }
+        guard control === renaming?.field, command == #selector(cancelOperation(_:)) else { return false }
+        renaming?.cancelled = true
+        focusList()
+        return true
+    }
+
+    // MARK: Opening
+    @objc func doubleClick(_ sender: Any?) { openRow(table.clickedRow) }
+    func openRow(_ i: Int) { if items.indices.contains(i) { open([items[i]]) } }
+    @objc func openSelection(_ sender: Any?) { open(selection) }
+    private func open(_ list: [FileItem]) {
+        if list.count == 1, list[0].isFolder { open(list[0].url); return }
+        let files = list.filter { !$0.isFolder }
+        if files.count > 10, ask("Open \(files.count) files at once?", "", ["Open", "Cancel"], false).0 != 0 { return }
+        for f in files {
+            NSWorkspace.shared.open(f.url, configuration: .init()) { _, error in
+                if let error = error { DispatchQueue.main.async { self.report("“\(f.name)” could not be opened.", error) } }
+            }
+        }
+    }
+    @objc func openWith(_ sender: NSMenuItem) {
+        guard let app = sender.representedObject as? URL else { return }
+        launch(selection.map(\.url), with: app)
+    }
+    @objc func openWithOther(_ sender: Any?) {
+        let files = selection.map(\.url), p = NSOpenPanel()
+        p.directoryURL = URL(fileURLWithPath: "/Applications"); p.allowedContentTypes = [.application]
+        p.prompt = "Open"; p.message = "Choose an application."
+        if p.runModal() == .OK, let app = p.url { launch(files, with: app) }
+    }
+    private func launch(_ files: [URL], with app: URL) {
+        NSWorkspace.shared.open(files, withApplicationAt: app, configuration: .init()) { _, error in
+            if let error = error { DispatchQueue.main.async { self.report("The files could not be opened.", error) } }
+        }
+    }
+    @objc func showInFinder(_ sender: Any?) {
+        let s = selection.map(\.url)
+        NSWorkspace.shared.activateFileViewerSelecting(s.isEmpty ? [folder] : s)
+    }
+    @objc func openTerminal(_ sender: Any?) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        launch([selection.first.flatMap { $0.isFolder ? $0.url : nil } ?? folder], with: app)
+    }
+
+    @objc func properties(_ sender: Any?) {
+        let item = selection.first ?? Files.item(folder)
+        let created = (try? item.url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+        let a = NSAlert(), text = NSTextField(wrappingLabelWithString: "")
+        func fill(_ size: String) {
+            text.stringValue = "Type:  \(item.type)\nLocation:  \(Files.parent(item.url).path)\nSize:  \(size)\n\nCreated:  \(created.map(Self.date.string) ?? "unknown")\nModified:  \(item.modified.map(Self.date.string) ?? "unknown")"
+        }
+        fill(item.size.map { "\(Self.size($0)) (\($0.formatted()) bytes)" } ?? "calculating…")
+        text.isSelectable = true; text.frame = NSRect(x: 0, y: 0, width: 320, height: 130)
+        a.messageText = item.name; a.icon = NSWorkspace.shared.icon(forFile: item.url.path); a.accessoryView = text
+        var stop = false
+        if item.size == nil {
+            DispatchQueue.global(qos: .utility).async {
+                var sum: Int64 = 0
+                let all = FileManager.default.enumerator(at: item.url.resolvingSymlinksInPath(), includingPropertiesForKeys: [.fileSizeKey])
+                while !stop, let u = all?.nextObject() as? URL { sum += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+                let total = sum
+                DispatchQueue.main.async { if !stop { fill(Self.size(total)) } }
+            }
+        }
+        a.runModal(); stop = true
+    }
+
+    // MARK: Keys
+    func key(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch (Int(event.keyCode), mods) {
+        case (36, []), (76, []): if !event.isARepeat { openSelection(nil) }
+        case (51, []): goUp(nil)                       // Backspace, as in Windows
+        case (117, []): deleteItems(nil)               // forward delete
+        case (120, []): renameItem(nil)                // F2
+        case (96, []): refresh(nil)                    // F5
+        case (118, []): pathBar.edit()                 // F4
+        case (123, .option): goBack(nil)
+        case (124, .option): goForward(nil)
+        case (126, .option): goUp(nil)
+        case (36, .option): properties(nil)
+        case (53, []): if Self.cut != nil { Self.cut = nil; arrange() } else { table.deselectAll(nil) }
+        default: return false
+        }
+        return true
+    }
+
+    // MARK: Menus
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let some = !selection.isEmpty
+        switch item.action {
+        case #selector(copy(_:)), #selector(openSelection(_:)): return some
+        case #selector(cut(_:)), #selector(deleteItems(_:)), #selector(renameItem(_:)): return some && !busy
+        case #selector(paste(_:)): return canPaste
+        case #selector(undo(_:)): return !Self.undoLog.isEmpty && !busy
+        case #selector(newFolder(_:)), #selector(newTextFile(_:)): return !busy
+        case #selector(toggleHidden(_:)): item.state = showHidden ? .on : .off; return true
+        default: return true
+        }
+    }
+
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if menu !== table.menu { fillOpenWith(menu); return }
+        func add(_ title: String, _ action: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) {
+            let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods; i.target = self; i.isEnabled = validateMenuItem(i)
+        }
+        let line = { menu.addItem(.separator()) }
+        if selection.isEmpty {
+            add("Paste", #selector(paste(_:)), "v"); add("Undo", #selector(undo(_:)), "z"); line()
+            add("New Folder", #selector(newFolder(_:)), "n", [.command, .shift]); add("New Text Document", #selector(newTextFile(_:))); line()
+            add("Show Hidden Items", #selector(toggleHidden(_:)), ".", [.command, .shift]); add("Refresh", #selector(refresh(_:)), "r"); line()
+            add("Open in Terminal", #selector(openTerminal(_:)))
+        } else {
+            add("Open", #selector(openSelection(_:)))
+            let with = menu.addItem(withTitle: "Open With", action: nil, keyEquivalent: ""), sub = NSMenu()
+            sub.delegate = self; sub.autoenablesItems = false; with.submenu = sub; line()
+            add("Cut", #selector(cut(_:)), "x"); add("Copy", #selector(copy(_:)), "c"); line()
+            add("Compress to Zip", #selector(zipItems(_:))); if !zips.isEmpty { add("Extract", #selector(unzipItems(_:))) }; line()
+            add("Delete", #selector(deleteItems(_:)), "\u{8}"); add("Rename", #selector(renameItem(_:)), String(UnicodeScalar(NSF2FunctionKey)!), []); line()
+        }
+        add("Copy Path", #selector(copyPath(_:))); add("Show in Finder", #selector(showInFinder(_:))); add("Properties", #selector(properties(_:)), "i")
+    }
+    private func fillOpenWith(_ menu: NSMenu) {
+        guard let file = selection.first?.url else { return }
+        let ws = NSWorkspace.shared, usual = ws.urlForApplication(toOpen: file)
+        func add(_ app: URL, _ note: String = "") {
+            let name = FileManager.default.displayName(atPath: app.path)
+            let i = menu.addItem(withTitle: (name.hasSuffix(".app") ? String(name.dropLast(4)) : name) + note, action: #selector(openWith(_:)), keyEquivalent: "")
+            let icon = ws.icon(forFile: app.path); icon.size = NSSize(width: 16, height: 16)
+            i.image = icon; i.target = self; i.representedObject = app
+        }
+        if let usual = usual { add(usual, " (default)"); menu.addItem(.separator()) }
+        let others = ws.urlsForApplications(toOpen: file).filter { $0.path != usual?.path }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        others.forEach { add($0) }
+        if !others.isEmpty { menu.addItem(.separator()) }
+        menu.addItem(withTitle: "Other…", action: #selector(openWithOther(_:)), keyEquivalent: "").target = self
+    }
+}

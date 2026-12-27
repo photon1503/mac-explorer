@@ -1,0 +1,42 @@
+name: Build
+on: push
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          mkdir -p "$PWD/pictures"
+          PICTURES="$PWD/pictures" swift test
+      - name: README pictures
+        run: CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./build.sh --universal
+      - name: Start the app
+        run: |
+          mkdir -p /tmp/demo/Letters app && touch /tmp/demo/hello.txt
+          open -n "build/Simple Explorer.app" --args /tmp/demo
+          sleep 6
+          pgrep -x SimpleExplorer
+          screencapture -x app/screen.png || true
+          codesign --verify --strict "build/Simple Explorer.app"
+          lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer"
+          ditto -c -k --keepParent "build/Simple Explorer.app" app/SimpleExplorer.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SimpleExplorer
+          path: app

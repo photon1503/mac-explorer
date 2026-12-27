@@ -1,0 +1,104 @@
+import Foundation
+
+/// One row of the file list.
+struct FileItem: Equatable {
+    let url: URL
+    let name: String
+    /// A folder to browse. Packages such as apps are not folders here.
+    let isFolder: Bool
+    let isPackage: Bool
+    let isLink: Bool
+    let isHidden: Bool
+    let size: Int64?
+    let modified: Date?
+    let type: String
+}
+
+struct Sorting: Equatable {
+    enum Key: String { case name, date, type, size }
+    var key: Key = .name
+    var ascending = true
+}
+
+enum Files {
+    private static let keys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .isHiddenKey,
+        .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
+    ]
+
+    /// The same spelling of a location every time: absolute, without a trailing slash.
+    static func clean(_ url: URL) -> URL { URL(fileURLWithPath: url.path, isDirectory: false) }
+    static func child(_ dir: URL, _ name: String) -> URL { dir.appendingPathComponent(name, isDirectory: false) }
+    static func parent(_ url: URL) -> URL { clean(url.deletingLastPathComponent()) }
+
+    static func list(_ dir: URL) throws -> [FileItem] {
+        try FileManager.default.contentsOfDirectory(atPath: dir.path).map { item(child(dir, $0)) }
+    }
+
+    static func item(_ url: URL) -> FileItem {
+        let own = try? url.resourceValues(forKeys: keys)
+        let isLink = own?.isSymbolicLink ?? false
+        // A link shows what it points to, as in Windows; a broken one shows itself.
+        let target = isLink ? (try? url.resolvingSymlinksInPath().resourceValues(forKeys: keys)) ?? own : own
+        let isPackage = target?.isPackage ?? false
+        let isFolder = (target?.isDirectory ?? false) && !isPackage
+        let name = url.lastPathComponent
+        return FileItem(
+            url: url, name: name, isFolder: isFolder, isPackage: isPackage, isLink: isLink,
+            isHidden: name.hasPrefix(".") || (own?.isHidden ?? false),
+            size: isFolder || isPackage ? nil : target?.fileSize.map(Int64.init),
+            modified: target?.contentModificationDate,
+            type: isFolder ? "File folder" : target?.localizedTypeDescription ?? "File")
+    }
+
+    static func isFolder(_ url: URL) -> Bool {
+        var dir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &dir) && dir.boolValue
+    }
+
+    /// Folders always come first, whatever the column.
+    static func arrange(_ items: [FileItem], by sort: Sorting, showHidden: Bool, filter: String) -> [FileItem] {
+        let filter = filter.trimmingCharacters(in: .whitespaces)
+        return items
+            .filter { (showHidden || !$0.isHidden) && (filter.isEmpty || $0.name.localizedStandardContains(filter)) }
+            .sorted { a, b in
+                if a.isFolder != b.isFolder { return a.isFolder }
+                var order = ComparisonResult.orderedSame
+                switch sort.key {
+                case .name: break
+                case .date: order = compare(a.modified ?? .distantPast, b.modified ?? .distantPast)
+                case .size: order = compare(a.size ?? -1, b.size ?? -1)
+                case .type: order = a.type.localizedStandardCompare(b.type)
+                }
+                if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
+                return order == (sort.ascending ? .orderedAscending : .orderedDescending)
+            }
+    }
+
+    private static func compare<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {
+        a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
+    }
+
+    /// Name without its extension, and the extension with its dot. Folders have no extension.
+    static func split(_ name: String, isFolder: Bool) -> (stem: String, ext: String) {
+        guard !isFolder, let dot = name.lastIndex(of: "."), dot != name.startIndex else { return (name, "") }
+        return (String(name[..<dot]), String(name[dot...]))
+    }
+
+    static func volume(_ url: URL) -> NSObjectProtocol? {
+        (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObjectProtocol
+    }
+
+    static func sameVolume(_ a: URL, _ b: URL) -> Bool {
+        guard let x = volume(a), let y = volume(b) else { return false }
+        return x.isEqual(y)
+    }
+
+    /// Turns what was typed in the address bar into a location.
+    static func typed(_ text: String, in dir: URL) -> URL {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("file://"), let url = URL(string: text) { return clean(url) }
+        let path = (text as NSString).expandingTildeInPath
+        return clean((path.hasPrefix("/") ? URL(fileURLWithPath: path) : dir.appendingPathComponent(path)).standardizedFileURL)
+    }
+}

@@ -1,1 +1,80 @@
-# mac-explorer
+# Simple Explorer
+
+**The Windows 10 File Explorer, for the Mac.** If Finder never felt right to you, this puts back what
+you miss: a folder tree, an address bar you can type in, folders before files, and a real Cut and Paste.
+It is a small native app, written in Swift, free of other dependencies, for macOS 12 or later.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/details-dark.png">
+  <img alt="Simple Explorer with ribbon, folder tree and file list" src="docs/details-light.png">
+</picture>
+
+Large icons with the preview pane:
+
+![Large icons and preview pane](docs/icons-light.png)
+
+## Features
+
+- Ribbon with File, Home, Share and View tabs
+- Folder tree, address bar with clickable folders, details list or icons, preview pane
+- Folders always first, file extensions always shown
+- Cut, copy and paste, also to and from Finder
+- Drag and drop to and from other apps
+- Search in the open folder and everything below it
+- Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop
+- Undo for moves and renames; deleted and replaced files go to the Trash
+
+## Building
+
+With Xcode or Apple's Command Line Tools (`xcode-select --install`):
+
+```bash
+./build.sh
+```
+
+This makes `build/Simple Explorer.app`. Move it to Applications.
+
+GitHub Actions also builds the app and runs the tests on every push. The app is attached to each
+run as `SimpleExplorer`; downloading it needs a GitHub account.
+
+### "Simple Explorer" not opened
+
+The downloaded app is not notarized by Apple, so macOS says it could not check it for malware and
+blocks it the first time. To open it anyway:
+
+1. Click **Done**, not "Move to Trash".
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Next to the line about Simple Explorer, click **Open Anyway** and confirm.
+
+On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit > **Dennoch öffnen**.
+
+This is needed once per download. A copy that you build yourself opens directly.
+
+## Access to files
+
+macOS asks once each for Desktop, Documents, Downloads and external disks. To avoid the questions,
+turn on Simple Explorer under System Settings > Privacy & Security > Full Disk Access.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| ⌘X / ⌘C / ⌘V | Cut, copy, paste |
+| ⌘Z | Undo a move or rename |
+| Return | Open |
+| Backspace | Up one folder |
+| ⌘Backspace | Move to Trash |
+| F2 | Rename |
+| F5 | Refresh |
+| ⌘F | Search |
+| ⌘L | Type a path |
+| ⌥← / ⌥→ | Back, forward |
+| ⇧⌘N | New folder |
+| ⌘N / ⌘T | New window, new tab |
+| ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
+
+Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
+
+## web/
+
+`web/index.html` is an earlier version that runs as a Claude artifact, not needed for the app.
