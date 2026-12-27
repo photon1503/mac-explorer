@@ -64,7 +64,7 @@ final class RemoteTests: RemoteCase {
         XCTAssertEqual(try Remote.list(far("Documents/Letters")).map(\.name), ["a.txt"])
         XCTAssertEqual(prompts.count, 3, "\(prompts)"); XCTAssertTrue(prompts[0].contains("fingerprint"), prompts[0]); XCTAssertTrue(prompts[1].contains("passphrase"), prompts[1])
         // Later sessions ask nothing.
-        DispatchQueue.concurrentPerform(iterations: 6) { _ in XCTAssertNoThrow(try Remote.list(self.far("Documents"))) }
+        DispatchQueue.concurrentPerform(iterations: 6) { _ in XCTAssertEqual((try? Remote.list(self.far("Documents")))?.isEmpty, false) }
         XCTAssertEqual(prompts.count, 3)
         // Giving up is no error to report, and nothing goes on asking.
         Remote.disconnectAll(); prompts = []; replies = [nil]
