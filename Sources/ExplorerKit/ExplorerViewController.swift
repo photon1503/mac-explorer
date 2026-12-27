@@ -420,7 +420,10 @@ public final class ExplorerViewController: NSViewController {
         pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
     }
     private func placeSides() {
-        guard let s = second, !pairReady, pair.bounds.width > 300 else { return }
+        guard let s = second, pair.bounds.width > 300 else { return }
+        // The limits of a split view count only for its divider, not when the window gets smaller.
+        if pairReady, s.view.frame.width < 334, pair.bounds.width >= 665 { pair.setPosition(pair.bounds.width - 335 - pair.dividerThickness, ofDividerAt: 0) }
+        guard !pairReady else { return }
         pairReady = true
         // The tree belongs to the left side, so both lists get the same room.
         let all = pair.bounds.size, t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width, left = min(all.width - 335, max(330, t + (all.width - t) / 2)).rounded()
