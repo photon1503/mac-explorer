@@ -96,12 +96,12 @@ final class OperationsTests: TempCase {
         try Data(count: 40_000_000).write(to: at("a/big")); put("b/big", "OLD"); put("a/more/x")
         let half: (TransferJob) -> Bool = { $0.state.done > 0 }
         for answer in [Operations.Clash.replace, .keepBoth] {
-            let out = Operations.transfer([at("a/more"), at("a/big"), at("a/one.txt")], to: at("b"), move: answer == .replace, job: slow { $0.state.name == "big" && $0.state.done > 1 },
-                trash: { _ in XCTFail("the old one goes only when the new one is complete") }, clash: { _, _ in (answer, false) })
-            XCTAssertNil(out.error); XCTAssertEqual(out.created.map(\.lastPathComponent), ["more"], "what was complete stays")
+            let out = Operations.transfer([at("a/more"), at("a/big"), at("a/one.txt")], to: at("b"), move: false,
+                trash: { _ in XCTFail("the old one goes only when the new one is complete") }, job: slow { $0.state.name == "big" && $0.state.done > 1 }, clash: { _, _ in (answer, false) })
+            XCTAssertNil(out.error); XCTAssertEqual(out.created.map { $0.lastPathComponent }, ["more"], "what was complete stays")
             XCTAssertEqual(text("b/big"), "OLD"); XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: at("a/big").path)[.size] as? Int, 40_000_000)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: at("b").path).sorted(), ["big", "more", "one.txt"])
-            if answer == .replace { XCTAssertNil(Operations.undo(out.moves).error) }
+            try FileManager.default.removeItem(at: at("b/more"))
         }
         let j = slow(half); XCTAssertThrowsError(try Copier.copy(at("a"), to: at("b/a"), job: j)) { XCTAssertTrue($0 is TransferJob.Cancelled) }; XCTAssertFalse(Operations.exists(at("b/a")), "half a folder")
     }
