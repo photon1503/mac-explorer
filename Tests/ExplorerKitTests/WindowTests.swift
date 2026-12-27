@@ -1,4 +1,5 @@
 import NetFS
+import Quartz
 import XCTest
 @testable import ExplorerKit
 
@@ -89,9 +90,88 @@ final class WindowTests: TempCase {
             HoverScrollView.pointer = { _ in nil }; list.scroll(.zero); XCTAssertEqual(lit().count, 0, name)
         }
         check(vc.table, "list"); XCTAssertTrue(vc.selection.isEmpty)
-        let disk = vc.tree.roots.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
+        let disk = vc.tree.tops.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
         XCTAssertGreaterThan(vc.tree.outline.frame.height, vc.tree.scroll.contentSize.height + 90); check(vc.tree.outline, "tree")
         vc.mediumIcons(nil); settle(); check(vc.icons, "icons")
+    }
+    func testThisMac() throws {
+        XCTAssertEqual(vc.tree.roots.first?.title, "This Mac"); XCTAssertEqual(vc.pathBar.crumbs.first?.title, "This Mac")
+        vc.pathBar.crumbs[0].performClick(nil); wait { self.vc.isComputer && !self.vc.items.isEmpty }; settle(); picture("this-mac")
+        XCTAssertEqual(window.title, "This Mac — Simple Explorer"); XCTAssertTrue(vc.tree.outline.item(atRow: vc.tree.outline.selectedRow) as? TreeNode === vc.tree.computer)
+        let disk = try XCTUnwrap(vc.items.firstIndex { $0.url.path == "/" }); XCTAssertTrue(vc.items[disk].type.contains("free of"), vc.items[disk].type)
+        XCTAssertEqual(vc.page.groups.first?.title, "Folders"); XCTAssertEqual(vc.page.groups.flatMap(\.rows).sorted(), Array(vc.items.indices)); XCTAssertTrue(window.firstResponder === vc.page.grid)
+        XCTAssertEqual(vc.page.groups.last?.title, "Devices and drives"); let tile = try XCTUnwrap(vc.page.path(disk))
+        vc.page.grid.selectionIndexPaths = [tile]; vc.iconsPicked(); XCTAssertEqual(vc.selection.map(\.url.path), ["/"]); XCTAssertNotNil(vc.selection[0].used)
+        // Nothing here may touch the places themselves.
+        vc.table.selectRowIndexes([0], byExtendingSelection: false); let first = vc.items[0].url
+        vc.deleteItems(nil); vc.renameItem(nil); vc.cut(nil); vc.newFolder(nil); vc.zipItems(nil); let to = NSMenuItem(); to.representedObject = at("Downloads"); vc.moveToFolder(to); settle()
+        XCTAssertEqual(asked, []); XCTAssertNil(vc.renaming); XCTAssertNil(ExplorerViewController.cut); XCTAssertTrue(Operations.exists(first)); XCTAssertFalse(vc.canPaste)
+        XCTAssertNil(vc.tableView(vc.table, pasteboardWriterForRow: 0)); XCTAssertEqual(vc.dropOperation(FakeDrag([at("Downloads/a.txt")], .copy), to: Files.computer), [])
+        vc.table.selectRowIndexes([disk], byExtendingSelection: false); vc.openSelection(nil); wait { self.vc.folder.path == "/" && !self.vc.items.isEmpty }
+        vc.goUp(nil); wait { self.vc.isComputer && self.vc.selection.first?.url.path == "/" }
+        vc.goUp(nil); XCTAssertTrue(vc.isComputer); vc.typed("~"); vc.typed("this mac"); XCTAssertTrue(vc.isComputer)
+        window.appearance = NSAppearance(named: .darkAqua); settle(); picture("this-mac-dark")
+        vc.open(at("Documents")); wait { self.vc.items.count == 6 }; settle(0.2); XCTAssertTrue(window.firstResponder === vc.table); XCTAssertFalse(vc.table.isHiddenOrHasHiddenAncestor)
+    }
+    func testDeleteInTheTree() throws {
+        func titles(_ n: TreeNode) -> [String] { let m = NSMenu(); vc.fillTreeMenu(m, n); return m.items.map(\.title) }
+        for n in vc.tree.tops + [vc.tree.computer, vc.tree.network] { XCTAssertFalse(titles(n).contains("Delete"), n.title) }
+        let above = TreeNode("Users", URL(fileURLWithPath: "/Users"), nil); XCTAssertFalse(titles(above).contains("Delete"), "holds the home folder")
+        vc.moveToTrash = { try FileManager.default.moveItem(at: $0, to: self.at("trash-" + $0.lastPathComponent)) }
+        openFolder("Documents/Letters")
+        let n = TreeNode("Letters", at("Documents/Letters"), nil), m = NSMenu(); vc.fillTreeMenu(m, n)
+        let i = try XCTUnwrap(m.items.first { $0.title == "Delete" })
+        answers = [1]; vc.deleteItem(i); settle(); XCTAssertTrue(Operations.exists(n.url), "not without a yes"); XCTAssertEqual(asked.count, 1)
+        answers = [0]; vc.deleteItem(i); wait { !Operations.exists(n.url) && !self.vc.busy }; settle()
+        XCTAssertEqual(vc.folder.path, at("Documents").path); XCTAssertEqual(text("trash-Letters/a.txt"), "AAA"); XCTAssertFalse(vc.items.contains { $0.name == "Letters" }); XCTAssertEqual(asked.count, 2)
+    }
+    func testTabs() throws {
+        window.close(); let d = UserDefaults(suiteName: "explorer-tests")!
+        let t = TabsController(vc); t.make = { ExplorerViewController(folder: $0, defaults: d) }
+        window = TabsController.window(t); window.setContentSize(NSSize(width: 1020, height: 640)); window.makeKeyAndOrderFront(nil)
+        t.newTab(nil); let two = try XCTUnwrap(t.current); XCTAssertEqual(two.folder.path, at("Documents").path)
+        two.open(at("Documents/Letters")); t.open(Files.computer); settle()
+        XCTAssertEqual(t.strip.tabs.map(\.label.stringValue), [at("Documents").path, at("Documents/Letters").path, "This Mac"])
+        window.appearance = NSAppearance(named: .aqua); settle(0.2); picture("tabs"); window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("tabs-dark")
+        // The title bar lies over the tabs and must let clicks through.
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        for v in t.strip.tabs { XCTAssertTrue(frame.hitTest(v.convert(NSPoint(x: 40, y: 10), to: nil)) === v) }
+        XCTAssertTrue(frame.hitTest(t.strip.plus.convert(NSPoint(x: 10, y: 10), to: nil)) === t.strip.plus)
+        let lights = try XCTUnwrap(window.standardWindowButton(.zoomButton)); XCTAssertGreaterThan(t.strip.tabs[0].convert(NSPoint.zero, to: nil).x, lights.convert(lights.bounds, to: nil).maxX)
+        func mouse(_ type: NSEvent.EventType, _ v: NSView) -> NSEvent { NSEvent.mouseEvent(with: type, location: v.convert(NSPoint(x: 40, y: 10), to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+        t.strip.tabs[0].mouseDown(with: mouse(.leftMouseDown, t.strip.tabs[0])); XCTAssertTrue(t.current === vc); XCTAssertNotNil(vc.view.window); XCTAssertNil(two.view.window)
+        XCTAssertEqual(window.title, "Documents — Simple Explorer"); XCTAssertTrue(window.firstResponder === vc.table)
+        t.strip.tabs[0].mouseDragged(with: mouse(.leftMouseDragged, t.strip.tabs[2])); XCTAssertTrue(t.tabs.last === vc && t.tabs.first === two); XCTAssertTrue(t.strip.tabs.last?.vc === vc)
+        t.nextTab(nil); XCTAssertTrue(t.current === two); t.previousTab(nil); XCTAssertTrue(t.current === vc)
+        // A drop on a tab goes to its folder.
+        let drag = FakeDrag([at("Downloads/a.txt")], .copy), target = t.strip.tabs[0]; XCTAssertEqual(target.draggingEntered(drag), .copy); put("Downloads/b.txt", "B")
+        let drop = FakeDrag([at("Downloads/b.txt")], .copy); XCTAssertTrue(target.performDragOperation(drop)); wait { self.text("Documents/Letters/b.txt") == "B" && !two.busy }
+        var asked = 0; t.mayClose = { _ in asked += 1; return false }; t.close(two); XCTAssertEqual(t.tabs.count, 3, "still copying"); t.mayClose = { _ in asked += 1; return true }
+        var out: ExplorerViewController?; t.moveOut = { out = $0 }; let m = t.menu(two); t.moveItem(try XCTUnwrap(m.items.first { $0.title == "Move Tab to New Window" })); XCTAssertTrue(out === two); XCTAssertEqual(t.tabs.count, 2)
+        t.close(vc); XCTAssertEqual(t.tabs.count, 1); XCTAssertEqual(t.current?.isComputer, true); XCTAssertEqual(asked, 2); XCTAssertEqual(t.strip.tabs.count, 1)
+        for _ in 0..<15 { t.newTab(nil) }; window.setContentSize(NSSize(width: 760, height: 400)); settle(0.3); picture("tabs-many")
+        XCTAssertLessThan(try XCTUnwrap(t.strip.tabs.last).frame.maxX, t.strip.bounds.width)
+    }
+    func testAbout() throws {
+        vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible)
+        let old = window; window = w; picture("about"); window = old; w.close()
+        // Every shortcut of the window stands in the menu with the same action.
+        let menu = AppDelegate.menu().items.flatMap { $0.submenu?.items ?? [] }
+        for (key, title) in [("t", "New Tab"), ("w", "Close Tab"), ("\t", "Next Tab"), ("k", "Connect to Server…"), ("p", "Preview Pane")] { XCTAssertEqual(menu.first { $0.title == title }?.keyEquivalent, key) }
+    }
+    func testQuickLook() throws {
+        func press(_ code: UInt16, _ s: String) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)! }
+        NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); settle()
+        vc.table.deselectAll(nil); vc.focusList(); vc.table.keyDown(with: press(49, " ")); settle(0.3)
+        XCTAssertFalse(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible, "nothing selected")
+        select("notes.txt"); vc.table.keyDown(with: press(49, " ")); let p = try XCTUnwrap(QLPreviewPanel.shared()); settle(0.3)
+        // The panel finds its controller through the key window, which a test on a server does not have. CI checks that part in the real app.
+        if NSApp.keyWindow == nil { vc.beginPreviewPanelControl(p); p.reloadData() }
+        wait { p.isVisible && p.dataSource === self.vc }
+        XCTAssertEqual(vc.numberOfPreviewItems(in: p), 1); wait("notes.txt") { (p.currentPreviewItem as? NSURL)?.lastPathComponent == "notes.txt" }
+        XCTAssertTrue(vc.previewPanel(p, handle: press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!)))); settle(0.3)
+        XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "photo.jpg", "arrow keys go on")
+        vc.quickLook(nil); wait { !p.isVisible }
     }
     func testTreeFollowsAndKeepsItsPlace() {
         let o = vc.tree.outline
@@ -250,7 +330,7 @@ final class WindowTests: TempCase {
         print("OPEN WITH", with.items.map(\.title)); XCTAssertTrue(with.items.contains { $0.title.contains("TextEdit") }); XCTAssertEqual(with.items.last?.title, "Other…")
         vc.table.deselectAll(nil); vc.menuNeedsUpdate(menu); XCTAssertNotNil(menu.item(withTitle: "New Folder"))
         for m in AppDelegate.menu().items.compactMap(\.submenu) where ["File", "Edit", "View", "Go"].contains(m.title) {
-            for i in m.items { if let a = i.action, i.title != "New Window", i.title != "New Tab", i.title != "Close Window" { XCTAssertNotNil(vc.table.tryToFind(a), i.title) } }
+            for i in m.items { if let a = i.action, !["New Window", "New Tab", "Close Tab", "Close Window"].contains(i.title) { XCTAssertNotNil(vc.table.tryToFind(a), i.title) } }
         }
     }
     func testManyFiles() {

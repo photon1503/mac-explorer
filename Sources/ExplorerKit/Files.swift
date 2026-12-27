@@ -12,6 +12,9 @@ struct FileItem: Equatable {
     let size: Int64?
     let modified: Date?
     let type: String
+    /// For disks: the part that is used, and "10 GB free of 50 GB".
+    var used: Double? = nil
+    var space: String? = nil
 }
 
 struct Sorting: Equatable {
@@ -26,6 +29,10 @@ enum Files {
         .fileSizeKey, .contentModificationDateKey, .localizedTypeDescriptionKey,
     ]
 
+    /// Stands for "This Mac", the page with the folders and disks. No real folder can have this path.
+    static let computer = URL(fileURLWithPath: "/This Mac", isDirectory: false)
+    static func isComputer(_ url: URL) -> Bool { url.path == computer.path }
+
     /// The same spelling of a location every time: absolute, without a trailing slash.
     static func clean(_ url: URL) -> URL { URL(fileURLWithPath: url.path, isDirectory: false) }
     static func child(_ dir: URL, _ name: String) -> URL { dir.appendingPathComponent(name, isDirectory: false) }
@@ -39,8 +46,9 @@ enum Files {
     }
 
     static func list(_ dir: URL) throws -> [FileItem] {
+        if isComputer(dir) { return Place.all().filter(\.inComputer).map(\.item) }
         // Asking for all details at once matters on network shares.
-        try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
+        return try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
             .map { item(child(dir, $0.lastPathComponent), known: $0) }
     }
 
@@ -61,6 +69,7 @@ enum Files {
     }
 
     static func isFolder(_ url: URL) -> Bool {
+        if isComputer(url) { return true }
         var dir: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &dir) && dir.boolValue
     }
@@ -107,6 +116,7 @@ enum Files {
     static func typed(_ text: String, in dir: URL) -> URL {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.hasPrefix("file://"), let url = URL(string: text) { return clean(url) }
+        if text.lowercased() == computer.lastPathComponent.lowercased() { return computer }
         let path = (text as NSString).expandingTildeInPath
         return clean((path.hasPrefix("/") ? URL(fileURLWithPath: path) : dir.appendingPathComponent(path)).standardizedFileURL)
     }

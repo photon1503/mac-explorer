@@ -78,6 +78,30 @@ final class OperationsTests: TempCase {
         XCTAssertEqual(Network.withoutPassword(URL(string: "smb://me:secret@x/y")!).absoluteString, "smb://me@x/y")
         XCTAssertEqual(Network.title(URL(string: "smb://me@x/my%20y")!), "my y on x")
     }
+    func testUpdateVersions() {
+        XCTAssertTrue(Updater.isNewer("1.10", than: "1.9")); XCTAssertFalse(Updater.isNewer("1.2", than: "1.2")); XCTAssertFalse(Updater.isNewer("1.1", than: "1.2"))
+        XCTAssertEqual(Updater.version(in: URL(string: Updater.releases + "/tag/v1.2.3")!), "1.2.3")
+        for s in ["/latest", "/tag/v1.2-beta", "/tag/v", "/tag/v1/../x"] { XCTAssertNil(Updater.version(in: URL(string: Updater.releases + s)!), s) }
+        XCTAssertNil(Updater.version(in: URL(string: "https://example.com/releases/tag/v9")!))
+    }
+    func testUpdateReplacesTheApp() throws {
+        func app(_ path: String, _ version: String, id: String = "test.app") throws -> URL {
+            let u = at(path + "/Explorer.app"), bin = u.appendingPathComponent("Contents/MacOS")
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: bin.appendingPathComponent("x"))
+            NSDictionary(dictionary: ["CFBundleIdentifier": id, "CFBundleShortVersionString": version, "CFBundleExecutable": "x", "CFBundlePackageType": "APPL"]).write(to: u.appendingPathComponent("Contents/Info.plist"), atomically: true)
+            try Operations.run("/usr/bin/codesign", ["--force", "--sign", "-", u.path], in: dir)
+            return u
+        }
+        func pack(_ u: URL, _ name: String) throws -> URL { try Operations.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", u.path, at(name).path], in: dir); return at(name) }
+        func version(_ u: URL) -> String? { NSDictionary(contentsOf: u.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String }
+        let old = try app("Applications", "1"), new = try app("new", "2"), good = try pack(new, "good.zip"), other = try pack(try app("other", "2", id: "evil"), "other.zip")
+        try Data("changed".utf8).write(to: new.appendingPathComponent("Contents/MacOS/x")); let broken = try pack(new, "broken.zip")
+        XCTAssertThrowsError(try Updater.replace(old, with: other, version: "2", id: "test.app")); XCTAssertThrowsError(try Updater.replace(old, with: broken, version: "2", id: "test.app"))
+        XCTAssertThrowsError(try Updater.replace(old, with: good, version: "3", id: "test.app")); XCTAssertEqual(version(old), "1", "nothing changed so far")
+        try Updater.replace(old, with: good, version: "2", id: "test.app"); XCTAssertEqual(version(old), "2")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: at("Applications").path), ["Explorer.app"])
+    }
     func testCloudNames() {
         XCTAssertEqual(Place.clouds(["OneDrive-Personal", "GoogleDrive-a@b.c", "Nextcloud", ".DS_Store"]).map(\.title), ["Google Drive", "Nextcloud", "OneDrive"])
         XCTAssertEqual(Place.clouds(["OneDrive-Personal", "OneDrive-Work"]).map(\.title), ["OneDrive (Personal)", "OneDrive (Work)"])

@@ -37,11 +37,11 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
 
     // MARK: Clipboard, shared with Finder and other apps
-    var canPaste: Bool { !busy && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) }
+    var canPaste: Bool { canWrite && NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) }
 
     private func put(cut: Bool) {
         let urls = selection.map(\.url)
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, !cut || canWrite else { return }
         let p = NSPasteboard.general
         p.clearContents(); p.writeObjects(urls as [NSURL])
         Self.cut = cut ? (p.changeCount, urls) : nil
@@ -59,7 +59,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
     @objc func copyPath(_ sender: Any?) {
         let p = NSPasteboard.general, s = selection
-        p.clearContents(); p.setString(s.isEmpty ? folder.path : s.map(\.url.path).joined(separator: "\n"), forType: .string)
+        p.clearContents(); p.setString(s.isEmpty ? realFolder.path : s.map(\.url.path).joined(separator: "\n"), forType: .string)
         update()
     }
 
@@ -101,11 +101,12 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     @objc func moveToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: true) }
     @objc func copyToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: false) }
     private func send(to dir: URL?, move: Bool) {
+        guard canWrite else { return }
         let files = selection.map(\.url)
         if let dir = dir { transfer(files, to: dir, move: move); return }
         let p = NSOpenPanel()
         p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
-        p.prompt = move ? "Move" : "Copy"; p.message = "Choose a folder."; p.directoryURL = folder
+        p.prompt = move ? "Move" : "Copy"; p.message = "Choose a folder."; p.directoryURL = realFolder
         if p.runModal() == .OK, let u = p.url { transfer(files, to: Files.clean(u), move: move) }
     }
     @objc func fileMenu(_ sender: Any?) {
@@ -115,7 +116,8 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         m.addItem(withTitle: "Open in Terminal", action: #selector(openTerminal(_:)), keyEquivalent: "").target = self
         m.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self
         m.addItem(.separator())
-        m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        m.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
+        m.addItem(withTitle: "Close", action: #selector(AppDelegate.closeTab(_:)), keyEquivalent: "w")
         drop(m, below: sender)
     }
     @objc func openWithMenu(_ sender: Any?) { let m = NSMenu(); m.autoenablesItems = false; fillOpenWith(m); drop(m, below: sender) }
@@ -138,6 +140,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         ribbon.update()
     }
 
+    @objc func toggleRibbon(_ sender: Any?) { ribbon.toggleFold(sender) }
     @objc func selectAllItems(_ sender: Any?) { table.selectAll(nil); focusList() }
     @objc func selectNone(_ sender: Any?) { table.deselectAll(nil); focusList() }
     @objc func invertSelection(_ sender: Any?) {
@@ -158,6 +161,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     @objc func airDropItems(_ sender: Any?) { share(.sendViaAirDrop, "AirDrop") }
     var zips: [URL] { selection.filter { $0.name.lowercased().hasSuffix(".zip") }.map(\.url) }
     @objc func zipItems(_ sender: Any?) {
+        guard canWrite else { return }
         let files = selection.map(\.url), dir = folder
         work("The zip file could not be made.", in: dir, { Operations.zip(files, in: dir) })
         if busy { status.stringValue = "Compressing…" }
@@ -175,7 +179,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     // MARK: Changing files
     @objc func deleteItems(_ sender: Any?) {
         let s = selection
-        guard !s.isEmpty, !busy else { return }
+        guard !s.isEmpty, canWrite else { return }
         let what = s.count == 1 ? "“\(s[0].name)”" : "these \(s.count) items"
         if ask("Move \(what) to the Trash?", "", ["Delete", "Cancel"], false).0 == 0 { trash(s.map(\.url)) }
     }
@@ -199,7 +203,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     @objc func newFolder(_ sender: Any?) { create { try Operations.newFolder(in: $0) } }
     @objc func newTextFile(_ sender: Any?) { create { try Operations.newTextFile(in: $0) } }
     private func create(_ make: (URL) throws -> URL) {
-        guard !busy else { return }
+        guard canWrite else { return }
         do {
             let url = try make(folder)
             clearSearch()
@@ -214,7 +218,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         }
     }
 
-    @objc func renameItem(_ sender: Any?) { if let s = selection.first, !busy { beginRename(s.url) } }
+    @objc func renameItem(_ sender: Any?) { if let s = selection.first, canWrite { beginRename(s.url) } }
     func beginRename(_ url: URL) {
         guard renaming == nil, let row = items.firstIndex(where: { $0.url.path == url.path }) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false); table.scrollRowToVisible(row)
@@ -295,14 +299,14 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
     @objc func showInFinder(_ sender: Any?) {
         let s = selection.map(\.url)
-        NSWorkspace.shared.activateFileViewerSelecting(s.isEmpty ? [folder] : s)
+        NSWorkspace.shared.activateFileViewerSelecting(s.isEmpty ? [realFolder] : s)
     }
     @objc func openTerminal(_ sender: Any?) {
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
-        launch([selection.first.flatMap { $0.isFolder ? $0.url : nil } ?? folder], with: app)
+        launch([selection.first.flatMap { $0.isFolder ? $0.url : nil } ?? realFolder], with: app)
     }
 
-    @objc func properties(_ sender: Any?) { showProperties(selection.first ?? Files.item(folder)) }
+    @objc func properties(_ sender: Any?) { showProperties(selection.first.map { isComputer ? Files.item($0.url) : $0 } ?? Files.item(realFolder)) }
     func showProperties(_ item: FileItem) {
         let created = (try? item.url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
         let a = NSAlert(), text = NSTextField(wrappingLabelWithString: "")
@@ -330,6 +334,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         let mods = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch (Int(event.keyCode), mods) {
         case (36, []), (76, []): if !event.isARepeat { openSelection(nil) }
+        case (49, []): if !event.isARepeat { quickLook(nil) } // Space
         case (51, []): goUp(nil)                       // Backspace, as in Windows
         case (117, []): deleteItems(nil)               // forward delete
         case (120, []): renameItem(nil)                // F2
@@ -350,11 +355,13 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         let some = !selection.isEmpty
         switch item.action {
         case #selector(copy(_:)), #selector(openSelection(_:)): return some
-        case #selector(cut(_:)), #selector(deleteItems(_:)), #selector(renameItem(_:)): return some && !busy
+        case #selector(cut(_:)), #selector(deleteItems(_:)), #selector(renameItem(_:)), #selector(zipItems(_:)): return some && canWrite
+        case #selector(quickLook(_:)): return some
         case #selector(paste(_:)): return canPaste
         case #selector(ejectDisk(_:)): return ejectable != nil && !busy
         case #selector(undo(_:)): return !Self.undoLog.isEmpty && !busy
-        case #selector(newFolder(_:)), #selector(newTextFile(_:)): return !busy
+        case #selector(newFolder(_:)), #selector(newTextFile(_:)): return canWrite
+        case #selector(toggleRibbon(_:)): item.state = ribbon.isFolded ? .off : .on; return true
         case #selector(toggleHidden(_:)): item.state = showHidden ? .on : .off; return true
         default: return true
         }
@@ -376,12 +383,14 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         } else {
             add("Open", #selector(openSelection(_:)))
             if selection.count == 1, selection[0].isFolder { add("Open in New Tab", #selector(openInTab(_:))); add("Open in New Window", #selector(openInWindow(_:))) }
+            add("Quick Look", #selector(quickLook(_:)), " ", [])
             let with = menu.addItem(withTitle: "Open With", action: nil, keyEquivalent: ""), sub = NSMenu()
             sub.delegate = self; sub.autoenablesItems = false; with.submenu = sub; line()
             add("Cut", #selector(cut(_:)), "x"); add("Copy", #selector(copy(_:)), "c"); line()
             add("Compress to Zip", #selector(zipItems(_:))); if !zips.isEmpty { add("Extract", #selector(unzipItems(_:))) }; line()
             add("Delete", #selector(deleteItems(_:)), "\u{8}"); add("Rename", #selector(renameItem(_:)), String(UnicodeScalar(NSF2FunctionKey)!), []); line()
         }
+        if selection.count == 1, let p = place(selection[0]), p.canEject { let i = menu.addItem(withTitle: "Eject", action: #selector(ejectItem(_:)), keyEquivalent: ""); i.target = self; i.representedObject = p.url }
         add("Copy Path", #selector(copyPath(_:))); add("Show in Finder", #selector(showInFinder(_:))); add("Properties", #selector(properties(_:)), "i")
     }
     private func fillOpenWith(_ menu: NSMenu) {

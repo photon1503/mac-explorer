@@ -205,10 +205,20 @@ extension ExplorerViewController {
             add("Open", #selector(openItem(_:)), node.url); add("Open in New Tab", #selector(openInTab(_:)), node.url); add("Open in New Window", #selector(openInWindow(_:)), node.url)
             menu.addItem(.separator())
             add("Copy Path", #selector(copyItemPath(_:)), node.url); add("Show in Finder", #selector(showItemInFinder(_:)), node.url); add("Properties", #selector(itemProperties(_:)), node.url)
+            if canDelete(node) { menu.addItem(.separator()); add("Delete", #selector(deleteItem(_:)), node.url) }
             if node.canEject { menu.addItem(.separator()); add("Eject", #selector(ejectItem(_:)), node.url) }
+        case .computer: add("Open", #selector(openItem(_:)), node.url)
         case .saved(let url): add("Connect", #selector(connectItem(_:)), url); add("Remove from List", #selector(forgetItem(_:)), url)
         case .server, .network, .connect: menu.addItem(withTitle: "Connect to Server…", action: #selector(connectToServer(_:)), keyEquivalent: "").target = self
         }
+    }
+    /// Everything but the starting points: no disks, shares, cloud drives, home folder, or Documents and its like.
+    func canDelete(_ node: TreeNode) -> Bool { !busy && node.isFolder && !tree.places.contains { $0.url.path == node.url.path || Place.contains(node.url, $0.url) } }
+    @objc func deleteItem(_ i: NSMenuItem) {
+        guard let url = i.representedObject as? URL, !busy, ask("Move “\(url.lastPathComponent)” to the Trash?", "The folder and everything in it.", ["Delete", "Cancel"], false).0 == 0 else { return }
+        // Out of the folder before it goes.
+        if Place.contains(url, folder) { open(Files.parent(url)) }
+        trash([url])
     }
     @objc private func openItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { open(u) } }
     @objc func openInTab(_ i: NSMenuItem) { if let u = target(i) { (NSApp.delegate as? AppDelegate)?.openWindow(u, tabOf: view.window) } }
@@ -217,7 +227,7 @@ extension ExplorerViewController {
     @objc private func copyItemPath(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.path, forType: .string); update() } }
     @objc private func showItemInFinder(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties(Files.item(u)) } }
-    @objc private func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
+    @objc func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
     @objc private func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
     @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults) } }
 }

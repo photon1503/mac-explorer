@@ -12,7 +12,8 @@ final class IconGrid: NSCollectionView {
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onOpen: (Int) -> Void = { _ in }
     var onMenu: (Int?) -> NSMenu? = { _ in nil }
-    private func index(_ e: NSEvent) -> Int? { indexPathForItem(at: convert(e.locationInWindow, from: nil))?.item }
+    var rowOf: (IndexPath) -> Int? = { $0.item }
+    private func index(_ e: NSEvent) -> Int? { indexPathForItem(at: convert(e.locationInWindow, from: nil)).flatMap(rowOf) }
     override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2, let i = index(event) { onOpen(i) } else { super.mouseDown(with: event) }
@@ -65,11 +66,11 @@ final class IconItem: NSCollectionViewItem {
     override func prepareForReuse() { super.prepareForReuse(); stop(); (view as? IconBack)?.isOver = false }
     private func stop() { if let r = request { QLThumbnailGenerator.shared.cancel(r) }; request = nil; url = nil }
 
-    func show(_ item: FileItem, size side: CGFloat, dimmed: Bool) {
+    func show(_ item: FileItem, size side: CGFloat, dimmed: Bool, picture: NSImage? = nil) {
         stop(); url = item.url; size.constant = side
         textField?.stringValue = item.name; textField?.isEditable = false; view.toolTip = item.name
         imageView?.alphaValue = dimmed ? 0.4 : item.isHidden ? 0.6 : 1
-        if item.isFolder { imageView?.image = Theme.folder(side); return }
+        if item.isFolder { imageView?.image = picture ?? Theme.folder(side); return }
         let icon = NSWorkspace.shared.icon(forFile: item.url.path); icon.size = NSSize(width: side, height: side)
         imageView?.image = icon
         // Pictures, films and PDFs show themselves; a page of text would be blank at this size.
@@ -87,13 +88,13 @@ extension ExplorerViewController: NSCollectionViewDataSource, NSCollectionViewDe
     public func collectionView(_ v: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
     public func collectionView(_ v: NSCollectionView, itemForRepresentedObjectAt path: IndexPath) -> NSCollectionViewItem {
         let cell = v.makeItem(withIdentifier: IconItem.id, for: path)
-        if items.indices.contains(path.item) { (cell as? IconItem)?.show(items[path.item], size: layout.iconSize, dimmed: isCut.contains(items[path.item].url.path)) }
+        if items.indices.contains(path.item) { (cell as? IconItem)?.show(items[path.item], size: layout.iconSize, dimmed: isCut.contains(items[path.item].url.path), picture: place(items[path.item])?.picture(layout.iconSize)) }
         return cell
     }
     public func collectionView(_ v: NSCollectionView, didSelectItemsAt paths: Set<IndexPath>) { iconsPicked() }
     public func collectionView(_ v: NSCollectionView, didDeselectItemsAt paths: Set<IndexPath>) { iconsPicked() }
 
-    public func collectionView(_ v: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { renaming == nil }
+    public func collectionView(_ v: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { renaming == nil && !isComputer }
     public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { items[path.item].url as NSURL }
     public func collectionView(_ v: NSCollectionView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, dragOperation op: NSDragOperation) {
         if op == .delete { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }

@@ -13,9 +13,17 @@ Large icons with the preview pane:
 
 ![Large icons and preview pane](docs/icons-light.png)
 
+"This Mac" with folders, disks and network locations:
+
+![This Mac](docs/this-mac.png)
+
 ## Features
 
+- Tabs in the title bar, as in Windows 11, with the path of the folder
 - Ribbon with File, Home, Share and View tabs
+- "This Mac" with your folders and disks, as Windows has This PC
+- Quick Look with the space bar
+- Updates itself: looks for a new version once a day and asks before it installs one
 - Folder tree, address bar with clickable folders, details list or icons, preview pane
 - Folders always first, file extensions always shown
 - Cut, copy and paste, also to and from Finder
@@ -44,7 +52,8 @@ blocks it the first time. To open it anyway:
 
 On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit > **Dennoch öffnen**.
 
-This is needed once per download. A copy that you build yourself opens directly.
+This is needed once: updates that the app installs itself are not blocked. macOS may ask again for access to
+your folders after an update. A copy that you build yourself opens directly.
 
 ## Building
 
@@ -57,6 +66,11 @@ With Xcode or Apple's Command Line Tools (`xcode-select --install`):
 This makes `build/Simple Explorer.app`. Move it to Applications.
 
 GitHub Actions also builds the app and runs the tests on every push.
+
+## Releasing
+
+1. Raise both versions in `Resources/Info.plist`, describe the changes in `RELEASE.md`, and push to `main`.
+2. On GitHub, open Actions > Build > **Run workflow**. It tests, builds and publishes the release with the app attached.
 
 ## Access to files
 
@@ -73,6 +87,9 @@ in your local network. Without that permission no servers appear.
 | ⌘X / ⌘C / ⌘V | Cut, copy, paste |
 | ⌘Z | Undo a move or rename |
 | Return | Open |
+| Space | Quick Look |
+| ⇧⌘C | This Mac |
+| ⌃F1 | Show or hide the ribbon |
 | Backspace | Up one folder |
 | ⌘Backspace | Move to Trash |
 | F2 | Rename |
@@ -84,6 +101,7 @@ in your local network. Without that permission no servers appear.
 | ⌘K | Connect to a server |
 | ⌘E | Eject the disk or share that is open |
 | ⌘N / ⌘T | New window, new tab |
+| ⌘W / ⌃⇥ / ⌃⇧⇥ | Close tab, next tab, previous tab |
 | ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
 
 Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
@@ -91,3 +109,7 @@ Dragging moves files on the same disk and copies them to another one. Hold Optio
 ## web/
 
 `web/index.html` is an earlier version that runs as a Claude artifact, not needed for the app.
+
+## License
+
+[MIT](LICENSE), © 2026 Gerald Hitz

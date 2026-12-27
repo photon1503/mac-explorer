@@ -14,6 +14,7 @@ final class Ribbon: NSView {
     private(set) var tabs: [FlatButton] = []
     private(set) var current = 0
     private let pages: [NSView], body = NSScrollView(), fold = FlatButton("", image: nil, target: nil, action: nil)
+    let about = FlatButton("About", image: nil, target: nil, action: nil)
     private var buttons: [(FlatButton, Button)] = []
     private var height: NSLayoutConstraint!
     var isFolded = false { didSet { showFold() } }
@@ -37,14 +38,16 @@ final class Ribbon: NSView {
             b.widthAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
         }
         fold.target = self; fold.action = #selector(toggleFold(_:)); fold.imagePosition = .imageOnly; fold.refusesFirstResponder = true
-        fold.toolTip = "Show or hide the ribbon"; fold.setAccessibilityLabel("Show or hide the ribbon")
+        fold.toolTip = "Show or hide the ribbon (⌃F1)"; fold.setAccessibilityLabel("Show or hide the ribbon")
+        about.target = self; about.action = #selector(showAbout); about.refusesFirstResponder = true; about.toolTip = "Version, license and keyboard shortcuts"
         body.drawsBackground = true; body.backgroundColor = Theme.ribbon; body.borderType = .noBorder
         body.hasHorizontalScroller = false; body.hasVerticalScroller = false; body.verticalScrollElasticity = .none
-        for v in [row, fold, top, body, line] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [row, about, fold, top, body, line] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         height = body.heightAnchor.constraint(equalToConstant: 88)
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: topAnchor), row.leadingAnchor.constraint(equalTo: leadingAnchor), row.heightAnchor.constraint(equalToConstant: 26),
             fold.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8), fold.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            about.trailingAnchor.constraint(equalTo: fold.leadingAnchor, constant: -4), about.topAnchor.constraint(equalTo: topAnchor), about.heightAnchor.constraint(equalToConstant: 26),
             fold.widthAnchor.constraint(equalToConstant: 26), fold.heightAnchor.constraint(equalToConstant: 22),
             top.topAnchor.constraint(equalTo: row.bottomAnchor), top.leadingAnchor.constraint(equalTo: leadingAnchor), top.trailingAnchor.constraint(equalTo: trailingAnchor), top.heightAnchor.constraint(equalToConstant: 1),
             body.topAnchor.constraint(equalTo: top.bottomAnchor), body.leadingAnchor.constraint(equalTo: leadingAnchor), body.trailingAnchor.constraint(equalTo: trailingAnchor), height,
@@ -97,7 +100,8 @@ final class Ribbon: NSView {
         if isFolded { isFolded = false; onFold(false) }
         show(sender.tag)
     }
-    @objc private func toggleFold(_ sender: Any?) { isFolded.toggle(); onFold(isFolded) }
+    @objc private func showAbout() { About.show() }
+    @objc func toggleFold(_ sender: Any?) { isFolded.toggle(); onFold(isFolded) }
     private func showFold() {
         height.constant = isFolded ? 0 : 88
         fold.image = Theme.symbol(isFolded ? "chevron.down" : "chevron.up", 11, Theme.dim, canvas: NSSize(width: 16, height: 14))

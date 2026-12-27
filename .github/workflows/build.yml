@@ -1,5 +1,8 @@
 name: Build
-on: push
+on:
+  push:
+  # "Run workflow" on main also publishes the version of Info.plist, with the text of RELEASE.md.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -12,12 +15,22 @@ jobs:
         run: |
           mkdir -p "$PWD/pictures"
           PICTURES="$PWD/pictures" swift test
-      - name: README pictures
-        run: CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pictures
+          path: pictures
+  readme:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: README pictures
+        run: mkdir -p pictures && CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: readme
           path: pictures
   network:
     # A real file server on the same Mac, with a throw-away account.
@@ -63,8 +76,53 @@ jobs:
           screencapture -x app/screen.png || true
           codesign --verify --strict "build/Simple Explorer.app"
           lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer"
+          test -f "build/Simple Explorer.app/Contents/Resources/LICENSE.txt"
           ditto -c -k --keepParent "build/Simple Explorer.app" app/SimpleExplorer.zip
+      - name: Real keys and clicks
+        run: |
+          say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
+          names() { sleep 1.5; got=$(say 'get name of every window'); echo "REAL $1: $got"; screencapture -x "app/real-$1.png"; [[ "$got" == $2 ]] || { echo "error: expected $2"; exit 1; }; }
+          say 'set frontmost to true'; names start 'demo*'
+          say 'keystroke "t" using command down'; sleep 1; say 'key code 125'; say 'key code 36'; names newtab-letters 'Letters*'
+          at=$(say 'get position of window 1'); x=${at%%,*}; y=${at##*, }; say "click at {$((x+150)), $((y+18))}" >/dev/null; names click-first-tab 'demo*'
+          say 'key code 48 using control down'; names control-tab 'Letters*'
+          say 'key code 48 using {control down, shift down}'; names control-shift-tab 'demo*'
+          say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space 'Quick Look*'
+          say 'key code 49'; names space-again 'demo*'
+          say 'keystroke "w" using command down'; names close-tab 'Letters*'
+      - name: Update an old copy to the latest release
+        run: |
+          pkill -x SimpleExplorer; sleep 1
+          mkdir -p /tmp/old && ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
+          old="/tmp/old/Simple Explorer.app"; version() { plutil -extract CFBundleShortVersionString raw "$old/Contents/Info.plist"; }
+          plutil -replace CFBundleShortVersionString -string 0.9 "$old/Contents/Info.plist" && codesign --force --sign - "$old"
+          open -n "$old" --args --install-update
+          # Only the first process has that argument; the restarted app runs without it.
+          restarted() { [ "$(version)" != 0.9 ] && pgrep -x SimpleExplorer >/dev/null && ! pgrep -f -- "SimpleExplorer --install-update" >/dev/null; }
+          for i in $(seq 60); do sleep 1; restarted && break; done
+          echo "UPDATED 0.9 to $(version): $(ps -axo pid,etime,args | grep "[M]acOS/SimpleExplorer")"; screencapture -x app/updated.png || true
+          restarted
+          codesign --verify --strict "$old"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: SimpleExplorer
           path: app
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [test, readme, network, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SimpleExplorer
+          path: app
+      - name: Publish
+        run: |
+          v=$(python3 -c "import plistlib; print(plistlib.load(open('Resources/Info.plist','rb'))['CFBundleShortVersionString'])")
+          gh release create "v$v" app/SimpleExplorer.zip --target "$GITHUB_SHA" --title "Simple Explorer $v" --notes-file RELEASE.md

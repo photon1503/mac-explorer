@@ -1,22 +1,40 @@
 import AppKit
 
-/// A starting point of the tree: the home folder, a cloud drive, a disk or a connected share.
+/// A starting point of the tree: a folder or disk of this Mac, or a cloud drive.
 struct Place {
     let title: String
     let url: URL
-    let icon: NSImage?
-    var canEject = false
+    let symbol: String
+    var color = Theme.blue
+    /// Shown below This Mac, as Windows does with This PC. Cloud drives stand beside it.
+    var inComputer = true
+    var isDisk = false, isShare = false, canEject = false
+
+    var icon: NSImage? { Theme.symbol(symbol, 12, color, canvas: NSSize(width: 18, height: 16)) }
+    func picture(_ side: CGFloat) -> NSImage? { Theme.symbol(symbol, side * 0.62, color, canvas: NSSize(width: side, height: side)) }
+    static let computer = Place(title: Files.computer.lastPathComponent, url: Files.computer, symbol: "desktopcomputer", inComputer: false)
+
+    /// The row on the page of This Mac.
+    var item: FileItem {
+        let v = try? url.resourceValues(forKeys: isDisk ? [.volumeTotalCapacityKey, .volumeAvailableCapacityKey] : [.contentModificationDateKey])
+        let type = isShare ? "Network share" : isDisk ? "Disk" : "File folder"
+        var used: Double?, space: String?
+        if isDisk, let all = v?.volumeTotalCapacity, all > 0, let free = v?.volumeAvailableCapacity {
+            used = 1 - Double(free) / Double(all)
+            space = "\(ExplorerViewController.size(Int64(free))) free of \(ExplorerViewController.size(Int64(all)))"
+        }
+        return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: isDisk ? nil : v?.contentModificationDate, type: type + (space.map { ", " + $0 } ?? ""), used: used, space: space)
+    }
 
     static func all() -> [Place] {
         let home = Files.clean(FileManager.default.homeDirectoryForCurrentUser)
-        var out = [Place(title: home.lastPathComponent, url: home, icon: Theme.symbol("house.fill", 13, Theme.blue))]
-        let cloud = Files.child(home, "Library/Mobile Documents/com~apple~CloudDocs")
-        if Files.isFolder(cloud) { out.append(Place(title: "iCloud Drive", url: cloud, icon: Theme.symbol("icloud.fill", 12, Theme.blue))) }
-        // Google Drive, OneDrive, Nextcloud, Dropbox and others.
-        let store = Files.child(home, "Library/CloudStorage")
-        for name in clouds((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? []) {
-            out.append(Place(title: name.title, url: Files.child(store, name.folder), icon: Theme.symbol("cloud.fill", 12, Theme.blue)))
+        var out: [Place] = []
+        for (name, symbol) in [("Desktop", "menubar.dock.rectangle"), ("Documents", "doc.text.fill"), ("Downloads", "arrow.down.circle.fill"),
+                               ("Movies", "film.fill"), ("Music", "music.note"), ("Pictures", "photo.fill")] {
+            let url = Files.child(home, name)
+            if Files.isFolder(url) { out.append(Place(title: name, url: url, symbol: symbol)) }
         }
+        out.append(Place(title: home.lastPathComponent, url: home, symbol: "house.fill"))
         let keys: Set<URLResourceKey> = [.volumeLocalizedNameKey, .volumeIsLocalKey, .volumeIsEjectableKey, .volumeIsRemovableKey, .volumeIsInternalKey]
         let disks = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: .skipHiddenVolumes) ?? []
         for disk in disks.sorted(by: { $0.path.count < $1.path.count }) {
@@ -24,8 +42,15 @@ struct Place {
             let far = v?.volumeIsLocal == false, own = url.path == "/" || !url.path.hasPrefix("/Volumes/")
             let loose = far || v?.volumeIsEjectable == true || v?.volumeIsRemovable == true || v?.volumeIsInternal == false
             out.append(Place(title: v?.volumeLocalizedName ?? disk.lastPathComponent, url: url,
-                             icon: Theme.symbol(far ? "externaldrive.connected.to.line.below.fill" : loose ? "externaldrive.fill" : "internaldrive.fill", 12, far ? Theme.blue : Theme.dim),
-                             canEject: loose && !own))
+                             symbol: far ? "externaldrive.connected.to.line.below.fill" : loose ? "externaldrive.fill" : "internaldrive.fill",
+                             color: far ? Theme.blue : Theme.dim, isDisk: true, isShare: far, canEject: loose && !own))
+        }
+        let cloud = Files.child(home, "Library/Mobile Documents/com~apple~CloudDocs")
+        if Files.isFolder(cloud) { out.append(Place(title: "iCloud Drive", url: cloud, symbol: "icloud.fill", inComputer: false)) }
+        // Google Drive, OneDrive, Nextcloud, Dropbox and others.
+        let store = Files.child(home, "Library/CloudStorage")
+        for name in clouds((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? []) {
+            out.append(Place(title: name.title, url: Files.child(store, name.folder), symbol: "cloud.fill", inComputer: false))
         }
         return out
     }
@@ -42,8 +67,9 @@ struct Place {
 
     /// The place that a folder belongs to: the deepest one above it.
     static func root(of url: URL, in places: [Place]) -> Place {
-        places.filter { contains($0.url, url) }.max { $0.url.path.count < $1.url.path.count }
-            ?? Place(title: "/", url: URL(fileURLWithPath: "/"), icon: Theme.symbol("internaldrive.fill", 12, Theme.dim))
+        if Files.isComputer(url) { return computer }
+        return places.filter { contains($0.url, url) }.max { $0.url.path.count < $1.url.path.count }
+            ?? Place(title: "/", url: URL(fileURLWithPath: "/"), symbol: "internaldrive.fill", color: Theme.dim, isDisk: true)
     }
     static func contains(_ dir: URL, _ url: URL) -> Bool {
         dir.path == "/" || url.path == dir.path || url.path.hasPrefix(dir.path + "/")
@@ -51,7 +77,7 @@ struct Place {
 }
 
 final class TreeNode {
-    enum Kind { case folder, network, server(NetService), saved(URL), connect }
+    enum Kind { case folder, computer, network, server(NetService), saved(URL), connect }
     let title: String, url: URL, icon: NSImage?, kind: Kind
     var canEject = false, isLoading = false
     var children: [TreeNode]?
@@ -61,6 +87,7 @@ final class TreeNode {
         self.init(title, URL(string: "network:")!, Theme.symbol(symbol, 12, color), kind)
     }
     var isFolder: Bool { if case .folder = kind { return true }; return false }
+    var isComputer: Bool { if case .computer = kind { return true }; return false }
     var isNetwork: Bool { if case .network = kind { return true }; return false }
 
     /// Takes over the folders found, keeping the nodes that are still there so that they stay open.
@@ -80,6 +107,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private let defaults: UserDefaults
     private(set) var places: [Place] = []
     private(set) var roots: [TreeNode] = []
+    let computer = TreeNode(Place.computer.title, Files.computer, Place.computer.icon, .computer)
     let network = TreeNode("Network", "network", Theme.blue, .network)
     private var quiet = false, revealId = 0, shown: URL?
 
@@ -101,7 +129,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         scroll.drawsBackground = true; scroll.backgroundColor = Theme.window; scroll.borderType = .noBorder
         reloadPlaces()
         NotificationCenter.default.addObserver(self, selector: #selector(networkChanged), name: Network.changed, object: nil)
-        if let home = roots.first { quietly { outline.expandItem(home) } }
+        quietly { outline.expandItem(computer) }
     }
     deinit { NotificationCenter.default.removeObserver(self) }
 
@@ -112,16 +140,21 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
 
     func reloadPlaces() {
         places = Place.all()
-        let old = Dictionary(roots.map { ($0.url.path, $0) }, uniquingKeysWith: { a, _ in a })
-        roots = places.map { p in
+        let old = Dictionary(tops.map { ($0.url.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let nodes = places.map { p -> (Place, TreeNode) in
             let n = old[p.url.path].flatMap { $0.title == p.title ? $0 : nil } ?? TreeNode(p.title, p.url, p.icon)
             n.canEject = p.canEject
-            return n
-        } + [network]
+            return (p, n)
+        }
+        computer.children = nodes.filter(\.0.inComputer).map(\.1)
+        roots = [computer] + nodes.filter { !$0.0.inComputer }.map(\.1) + [network]
         fillNetwork()
         quietly { outline.reloadData() }
         if let shown = shown { reveal(shown, scroll: false) }
     }
+
+    /// The places, below This Mac and beside it.
+    var tops: [TreeNode] { (computer.children ?? []) + roots.filter(\.isFolder) }
 
     // MARK: Network
     private func fillNetwork() {
@@ -136,10 +169,13 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     }
     /// Network entries act on a click only: moving over them with the arrow keys must not connect.
     @objc private func clicked(_ sender: Any?) {
-        guard let n = outline.item(atRow: outline.clickedRow) as? TreeNode, !n.isFolder else { return }
+        guard let n = outline.item(atRow: outline.clickedRow) as? TreeNode, !n.isFolder, !n.isComputer else { return }
         if n.isNetwork { outline.isItemExpanded(n) ? outline.collapseItem(n) : outline.expandItem(n) } else { onNode(n) }
     }
-    func outlineView(_ v: NSOutlineView, shouldSelectItem item: Any) -> Bool { (item as? TreeNode)?.isFolder ?? false }
+    func outlineView(_ v: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        guard let n = item as? TreeNode else { return false }
+        return n.isFolder || n.isComputer
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let n = outline.item(atRow: outline.clickedRow) as? TreeNode { onMenu(menu, n) }
@@ -172,7 +208,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             guard n.isFolder, n.children != nil else { return }
             if outline.isItemExpanded(n) { open.append(n); n.children?.forEach(visit) } else { n.children = nil }
         }
-        roots.forEach(visit)
+        tops.forEach(visit)
         read(open.map(\.url)) { [weak self] found in
             guard let self = self else { return }
             for n in open { if let items = found[n.url.path] { n.fill(items, showHidden: self.showHidden) } }
@@ -184,8 +220,12 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
 
     func reveal(_ url: URL, scroll: Bool = true) {
         revealId += 1; shown = url
+        if Files.isComputer(url) {
+            quietly { outline.selectRowIndexes([outline.row(forItem: computer)], byExtendingSelection: false) }
+            return
+        }
         let id = revealId, root = Place.root(of: url, in: places)
-        guard let top = roots.first(where: { $0.isFolder && $0.url.path == root.url.path }) else { return }
+        guard let top = tops.first(where: { $0.url.path == root.url.path }) else { return }
         // Folders on the way that were not read yet.
         var node: TreeNode? = top, at = top.url, unread: [URL] = []
         for part in url.path.dropFirst(top.url.path.count).split(separator: "/") {
@@ -198,6 +238,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private func mark(_ url: URL, below top: TreeNode, _ found: [String: [FileItem]], _ scroll: Bool) {
         var node = top
         quietly {
+            if scroll, outline.parent(forItem: top) != nil || computer.children?.contains(where: { $0 === top }) == true { outline.expandItem(computer) }
             while node.url.path != url.path {
                 if node.children == nil {
                     guard let items = found[node.url.path] else { break }
@@ -226,7 +267,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     // Not read ahead: that would make macOS ask for access to folders nobody opened.
     func outlineView(_ v: NSOutlineView, isItemExpandable item: Any) -> Bool {
         guard let n = item as? TreeNode else { return false }
-        return (n.isFolder || n.isNetwork) && n.children?.isEmpty != true
+        return (n.isFolder || n.isNetwork || n.isComputer) && n.children?.isEmpty != true
     }
     func outlineView(_ v: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { HoverRow() }
     func outlineView(_ v: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
@@ -239,7 +280,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         return cell
     }
     func outlineViewSelectionDidChange(_ note: Notification) {
-        guard !quiet, let n = outline.item(atRow: outline.selectedRow) as? TreeNode, n.isFolder else { return }
+        guard !quiet, let n = outline.item(atRow: outline.selectedRow) as? TreeNode, n.isFolder || n.isComputer else { return }
         onOpen(n.url)
     }
     func outlineView(_ v: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex i: Int) -> NSDragOperation {
