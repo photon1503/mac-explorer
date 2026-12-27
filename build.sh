@@ -14,5 +14,7 @@ cp "$bin/SimpleExplorer" "$app/Contents/MacOS/"
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/AppIcon.icns "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
+# The public key that updates must be signed with; the release workflow sets it.
+if [ -n "${UPDATE_PUBLIC_KEY:-}" ]; then plutil -insert UpdateKey -string "$UPDATE_PUBLIC_KEY" "$app/Contents/Info.plist"; fi
 codesign --force --sign - "$app"
 echo "Built $app"

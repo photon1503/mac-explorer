@@ -23,7 +23,9 @@ Large icons with the preview pane:
 - Ribbon with File, Home, Share and View tabs
 - "This Mac" with your folders and disks, as Windows has This PC
 - Quick Look with the space bar
-- Updates itself: looks for a new version once a day and asks before it installs one
+- Opens from any app with ⌃⌘E, as Windows does with Windows+E; can start at login
+- Opens with the windows and tabs of the last time
+- Updates itself: looks for a new version once a day, asks, and installs only what has a valid signature
 - Folder tree, address bar with clickable folders, details list or icons, preview pane
 - Folders always first, file extensions always shown
 - Cut, copy and paste, also to and from Finder
@@ -53,7 +55,7 @@ blocks it the first time. To open it anyway:
 On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit > **Dennoch öffnen**.
 
 This is needed once: updates that the app installs itself are not blocked. macOS may ask again for access to
-your folders after an update. A copy that you build yourself opens directly.
+your folders after an update. A copy that you build yourself opens directly, but does not update itself.
 
 ## Building
 
@@ -70,7 +72,17 @@ GitHub Actions also builds the app and runs the tests on every push.
 ## Releasing
 
 1. Raise both versions in `Resources/Info.plist`, describe the changes in `RELEASE.md`, and push to `main`.
-2. On GitHub, open Actions > Build > **Run workflow**. It tests, builds and publishes the release with the app attached.
+2. On GitHub, open Actions > Build > **Run workflow**. It tests, builds, signs and publishes the release with the app attached,
+   and then checks that the release before it updates to it.
+
+This needs the secret `UPDATE_KEY` once, under Settings > Secrets and variables > Actions. Make the key on your Mac:
+
+```bash
+openssl ecparam -name prime256v1 -genkey -noout | pbcopy
+```
+
+It is now on the clipboard: paste it as the value, and keep a copy in a password manager. GitHub does not show it again,
+and with another key installed copies refuse the update and have to be replaced by hand. Never put it in the repository.
 
 ## Access to files
 
@@ -84,6 +96,7 @@ in your local network. Without that permission no servers appear.
 
 | Key | Action |
 |---|---|
+| ⌃⌘E | Open Simple Explorer from any app |
 | ⌘X / ⌘C / ⌘V | Cut, copy, paste |
 | ⌘Z | Undo a move or rename |
 | Return | Open |
