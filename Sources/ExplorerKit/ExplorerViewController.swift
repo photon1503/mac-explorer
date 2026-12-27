@@ -37,6 +37,7 @@ public final class ExplorerViewController: NSViewController {
     private let pair = NSSplitView(), main = FillView(Theme.window), stripe = FillView(Theme.accent)
     private var pairReady = false, focusWatch: NSKeyValueObservation?, filterWidth: NSLayoutConstraint!
     private(set) var secondActive = false { didSet { if secondActive != oldValue { activeChanged() } } }
+    private var spare: [NSView] = []
     let narrowButton = FlatButton("", image: Theme.symbol("line.3.horizontal.decrease.circle", 15, Theme.text), target: nil, action: nil)
     var narrow = SearchFilter()
     private let split = NSSplitView(), listScroll = HoverScrollView(), iconScroll = HoverScrollView(), pageScroll = HoverScrollView()
@@ -227,19 +228,21 @@ public final class ExplorerViewController: NSViewController {
         pathBar.onTyped = { [unowned self] in self.typed($0) }
         filter.font = Theme.font
         filter.target = self; filter.action = #selector(filterChanged(_:)); filter.sendsSearchStringImmediately = true; filter.delegate = self
-        // The second side is narrow and leaves out what the keyboard and the ribbon also do.
+        // Left out side by side, where there is little room: the keyboard and the ribbon do the same.
+        spare = [arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty }, arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true }]
+        spare.forEach { $0.isHidden = lead != nil }
         let views: [NSView?] = [
             arrow("arrow.left", "Back", "Back (⌥←)", #selector(goBack(_:))) { [unowned self] in !self.back.isEmpty },
             arrow("arrow.right", "Forward", "Forward (⌥→)", #selector(goForward(_:))) { [unowned self] in !self.forward.isEmpty },
-            lead == nil ? arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty } : nil,
+            spare[0],
             arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in !self.isComputer },
             pathBar,
-            lead == nil ? arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true } : nil,
+            spare[1],
             filter, narrowButton,
             lead == nil ? nil : arrow("xmark", "Close this side", "Close this side (⇧⌘D)", #selector(togglePair(_:))) { true },
         ]
         let bar = NSStackView(views: views.compactMap { $0 })
-        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[lead == nil ? 3 : 2])
+        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[3])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
         filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 100); filterWidth.priority = .init(700); filterWidth.isActive = true
@@ -413,7 +416,7 @@ public final class ExplorerViewController: NSViewController {
         guard second == nil else { return }
         let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
         v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
-        second = v; addChild(v); pairReady = false; filterWidth.constant = 100; pathBar.isShort = true; v.pathBar.isShort = true
+        second = v; addChild(v); pairReady = false; filterWidth.constant = 100; spare.forEach { $0.isHidden = true }; pathBar.isShort = true; v.pathBar.isShort = true
         pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
     }
     private func placeSides() {
@@ -430,7 +433,7 @@ public final class ExplorerViewController: NSViewController {
         if v.renaming != nil { view.window?.makeFirstResponder(nil) }
         secondActive = false; second = nil; v.lead = nil
         v.view.removeFromSuperview(); v.removeFromParent()
-        filterWidth.constant = 200; pathBar.isShort = false; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
+        filterWidth.constant = 200; spare.forEach { $0.isHidden = false }; pathBar.isShort = false; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
     }
     private func focusMoved(_ r: NSResponder?) {
         guard let s = second, let v = r as? NSView else { return }
