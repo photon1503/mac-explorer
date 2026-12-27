@@ -22,7 +22,8 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let wrap = NSButton(checkboxWithTitle: "Wrap lines", target: nil, action: nil), edit = NSButton(title: "Edit", target: nil, action: nil), save = NSButton(title: "Save", target: nil, action: nil)
     let status = NSTextField(labelWithString: "")
     private let scroll = NSScrollView(), hold = NSView()
-    private(set) var mode = Mode.text, isEditing = false, isChanged = false { didSet { window.isDocumentEdited = isChanged; save.isEnabled = isChanged } }
+    private(set) var mode = Mode.text, isEditing = false
+    private(set) var isChanged = false { didSet { window.isDocumentEdited = isChanged; save.isEnabled = isChanged } }
     private(set) var file: TextFile?
     private var size = 0, stamp: Date?, statusDue = false, starts: [Int] = []
     static var ask: (_ title: String, _ text: String, _ buttons: [String]) -> Int = { title, text, buttons in

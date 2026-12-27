@@ -780,9 +780,11 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
         column?.identifier.rawValue == "name" ? items[row].name : nil
     }
 
+    func dragged(_ i: FileItem) -> NSPasteboardWriting { if Remote.isRemote(i.url) { return RemotePromise.make(i) }; return i.url as NSURL }
     // Dragging out hands over real files, so Finder, Mail and other apps accept them.
     public func tableView(_ v: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        renaming == nil && !isComputer ? isRemote ? RemotePromise.make(items[row]) : items[row].url as NSURL : nil
+        guard renaming == nil, !isComputer else { return nil }
+        return dragged(items[row])
     }
     public func tableView(_ v: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         // Dropped on the Trash in the Dock.

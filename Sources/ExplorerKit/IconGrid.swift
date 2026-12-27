@@ -95,7 +95,7 @@ extension ExplorerViewController: NSCollectionViewDataSource, NSCollectionViewDe
     public func collectionView(_ v: NSCollectionView, didDeselectItemsAt paths: Set<IndexPath>) { iconsPicked() }
 
     public func collectionView(_ v: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { renaming == nil && !isComputer }
-    public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { isRemote ? RemotePromise.make(items[path.item]) : items[path.item].url as NSURL }
+    public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { dragged(items[path.item]) }
     public func collectionView(_ v: NSCollectionView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, dragOperation op: NSDragOperation) {
         if op == .delete { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
     }
