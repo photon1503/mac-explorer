@@ -1,22 +1,36 @@
 # mac-explorer
 
-Simple Explorer: a file manager for the Mac that works like the Windows 10 File Explorer.
+Simple Explorer: a native file manager for the Mac that works like the Windows 10 File Explorer.
+Written in Swift with AppKit, without other dependencies. Needs macOS 12 or later.
 
-- Folder tree, breadcrumb address bar and details list; folders always first
-- Cut, copy and paste, undo for moves and renames, "Open with…"
-- Drag and drop inside the app, and from Finder into it
-- Deleted and replaced files go to the Trash
-- Light and dark mode
+- Ribbon with File, Home, Share and View tabs
+- Folder tree, address bar with clickable folders, details list or icons, preview pane
+- Folders always first, file extensions always shown
+- Cut, copy and paste, also to and from Finder
+- Drag and drop to and from other apps
+- Search in the open folder and everything below it
+- Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop
+- Undo for moves and renames; deleted and replaced files go to the Trash
 
-## Running it
+## Building
 
-The whole app is `index.html`. It is a Claude artifact, not a standalone Mac app: it reaches
-the disk through the artifact `desktop` capability, so opening the file in a browser only
-shows a short description.
+With Xcode or Apple's Command Line Tools (`xcode-select --install`):
 
-1. Publish `index.html` as a Claude artifact with the capabilities `{"desktop": {}, "ui": {"claims": "all"}}`.
-2. Open the artifact in the Claude desktop app on the Mac and choose **Install as app**.
-3. Start the app and allow file access.
+```bash
+./build.sh
+```
+
+This makes `build/Simple Explorer.app`. Move it to Applications.
+
+GitHub Actions also builds the app and runs the tests on every push. The app is attached to each
+run as `SimpleExplorer`. It is not notarized by Apple, so macOS blocks a downloaded copy the first
+time: allow it under System Settings > Privacy & Security > Open Anyway. A copy that you build
+yourself opens directly.
+
+## Access to files
+
+macOS asks once each for Desktop, Documents, Downloads and external disks. To avoid the questions,
+turn on Simple Explorer under System Settings > Privacy & Security > Full Disk Access.
 
 ## Keys
 
@@ -24,18 +38,20 @@ shows a short description.
 |---|---|
 | ⌘X / ⌘C / ⌘V | Cut, copy, paste |
 | ⌘Z | Undo a move or rename |
-| Enter | Open |
+| Return | Open |
 | Backspace | Up one folder |
 | ⌘Backspace | Move to Trash |
 | F2 | Rename |
 | F5 | Refresh |
-| ⌘F | Filter this folder |
+| ⌘F | Search |
 | ⌘L | Type a path |
+| ⌥← / ⌥→ | Back, forward |
 | ⇧⌘N | New folder |
+| ⌘N / ⌘T | New window, new tab |
+| ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
 
-Dragging moves files; hold Option to copy. Dragging to another disk always copies.
+Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
 
-## Limits
+## web/
 
-- Files cannot be dragged out to other apps; use "Show in Finder".
-- Files dropped in from other apps are always copied, and `.app` bundles are refused.
+`web/index.html` is an earlier version that runs as a Claude artifact, not needed for the app.

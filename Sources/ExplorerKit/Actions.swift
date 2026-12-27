@@ -220,7 +220,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         field.isEditable = true; field.delegate = self
         field.drawsBackground = true; field.backgroundColor = Theme.window
         guard view.window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else { endRename(); return }
-        editor.selectedRange = NSRange(location: 0, length: (Files.split(name, isFolder: items[row].isFolder).stem as NSString).length)
+        editor.selectedRange = NSRange(location: 0, length: (Files.split(url.lastPathComponent, isFolder: items[row].isFolder).stem as NSString).length)
     }
     private func endRename() { renaming?.field.isEditable = false; renaming?.field.drawsBackground = false; renaming = nil }
 
