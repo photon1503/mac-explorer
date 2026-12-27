@@ -12,6 +12,8 @@ jobs:
         run: |
           mkdir -p "$PWD/pictures"
           PICTURES="$PWD/pictures" swift test
+      - name: README pictures
+        run: CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
