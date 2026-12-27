@@ -384,7 +384,10 @@ final class WindowTests: TempCase {
         vc.togglePair(nil); let two = try XCTUnwrap(vc.second); wait { two.items.count == 6 }
         XCTAssertTrue(vc.active === two); XCTAssertTrue(window.firstResponder === two.table); XCTAssertTrue(two.tree === vc.tree); XCTAssertTrue(two.ribbon === vc.ribbon)
         two.open(at("Downloads")); wait { two.items.count == 1 }; settle(); XCTAssertEqual(window.title, "Downloads — Simple Explorer"); XCTAssertEqual(vc.tabTitle, "Documents  |  Downloads")
-        XCTAssertGreaterThan(two.view.frame.width, 300); XCTAssertGreaterThan(vc.listView.visibleRect.width, 200)
+        func right(_ v: NSView) -> CGFloat { v.convert(v.bounds, to: nil).maxX }
+        func sides() { XCTAssertEqual(right(two.view), window.contentView!.frame.width, accuracy: 1); XCTAssertEqual(right(two.table.enclosingScrollView!), right(two.view), accuracy: 1); XCTAssertGreaterThan(vc.table.enclosingScrollView!.frame.width, 200); XCTAssertGreaterThan(two.pathBar.frame.width, 60); XCTAssertGreaterThan(vc.pathBar.frame.width, 60) }
+        XCTAssertEqual(vc.table.enclosingScrollView!.frame.width, two.view.frame.width, accuracy: 4); sides()
+        for w in [1400.0, 720, 1020] { window.setContentSize(NSSize(width: w, height: 600)); settle(0.2); sides() }
         // The ribbon acts on the side with the keyboard.
         let new = try XCTUnwrap(vc.ribbon.find("New folder")), copy = try XCTUnwrap(vc.ribbon.find("Copy")); XCTAssertFalse(copy.isEnabled)
         new.performClick(nil); wait { two.renaming != nil }; XCTAssertTrue(Operations.exists(at("Downloads/New folder"))); window.makeFirstResponder(two.table); settle(0.2)

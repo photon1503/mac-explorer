@@ -350,11 +350,7 @@ public final class ExplorerViewController: NSViewController {
     public override func viewDidLayout() {
         super.viewDidLayout()
         if !splitReady, split.bounds.width > 300 { placeDividers() }
-        if second != nil, !pairReady, pair.bounds.width > 300 {
-            // The tree belongs to the left side, so both lists get the same room.
-            let t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width
-            pairReady = true; pair.setPosition(t + (pair.bounds.width - t) / 2, ofDividerAt: 0)
-        }
+        placeSides()
         tree.fit()
     }
 
@@ -412,7 +408,16 @@ public final class ExplorerViewController: NSViewController {
         let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
         v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
         second = v; addChild(v); pairReady = false; filterWidth.constant = 120
-        pair.addArrangedSubview(v.view); view.needsLayout = true; markSide(); showTitle()
+        pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
+    }
+    private func placeSides() {
+        guard let s = second, !pairReady, pair.bounds.width > 300 else { return }
+        pairReady = true
+        // The tree belongs to the left side, so both lists get the same room.
+        let all = pair.bounds.size, t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width, left = min(all.width - 310, max(330, t + (all.width - t) / 2)).rounded()
+        main.frame = NSRect(x: 0, y: 0, width: left, height: all.height)
+        s.view.frame = NSRect(x: left + pair.dividerThickness, y: 0, width: all.width - left - pair.dividerThickness, height: all.height)
+        pair.adjustSubviews(); pair.setPosition(left, ofDividerAt: 0)
     }
     private func removeSecond() {
         guard let v = second else { return }

@@ -124,9 +124,12 @@ final class RenameSheet: NSViewController, NSTableViewDataSource, NSTableViewDel
         let bottom = NSStackView(views: [message, gap, cancel, ok])
         let title = label("Rename \(plan.items.count) items"); title.font = .boldSystemFont(ofSize: 14)
         let all = NSStackView(views: [title, mode] + options + [scroll, bottom])
-        all.orientation = .vertical; all.alignment = .leading; all.spacing = 12; all.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
+        all.orientation = .vertical; all.alignment = .leading; all.spacing = 12; all.translatesAutoresizingMaskIntoConstraints = false
         bottom.widthAnchor.constraint(equalTo: scroll.widthAnchor).isActive = true
-        view = all; changed(nil)
+        let box = NSView(); box.addSubview(all)
+        NSLayoutConstraint.activate([all.topAnchor.constraint(equalTo: box.topAnchor, constant: 18), all.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 20), all.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+                                     all.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -20), all.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -18)])
+        view = box; changed(nil)
     }
     var rule: BatchRename.Rule {
         switch mode.selectedSegment {
