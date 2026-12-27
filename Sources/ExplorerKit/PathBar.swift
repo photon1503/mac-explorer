@@ -74,10 +74,14 @@ final class PathBar: NSView, NSTextFieldDelegate {
         }
         add(root.title, root.url)
         var at = root.url
-        for part in url.path.dropFirst(root.url.path.count).split(separator: "/") {
+        let parts = url.path.dropFirst(root.url.path.count).split(separator: "/").map(String.init)
+        for (i, part) in parts.enumerated() {
+            at = Files.child(at, part)
+            // A deep path keeps its last four folders.
+            let left = parts.count - i
+            if left > 5 { continue }
             let arrow = NSTextField(labelWithString: "›"); arrow.textColor = Theme.dim
-            stack.addArrangedSubview(arrow)
-            at = Files.child(at, String(part)); add(String(part), at)
+            stack.addArrangedSubview(arrow); add(left == 5 && parts.count > 5 ? "…" : part, at)
         }
         if field.currentEditor() == nil { finish() }
     }

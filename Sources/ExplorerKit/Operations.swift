@@ -105,6 +105,59 @@ enum Operations {
         return out
     }
 
+    /// Links to the files, as "Paste shortcut" makes them.
+    static func link(_ sources: [URL], in dir: URL) -> Outcome {
+        var out = Outcome()
+        do {
+            for src in sources {
+                let (stem, ext) = Files.split(src.lastPathComponent, isFolder: isRealFolder(src))
+                let url = Files.child(dir, freeName("\(stem) - Shortcut\(ext)", in: dir, isFolder: false))
+                try FileManager.default.createSymbolicLink(at: url, withDestinationURL: src)
+                out.created.append(url)
+            }
+        } catch { out.error = error }
+        return out
+    }
+
+    /// Puts files of one folder into a new zip beside them.
+    static func zip(_ sources: [URL], in dir: URL) -> Outcome {
+        var out = Outcome()
+        do {
+            guard let first = sources.first else { return out }
+            guard sources.allSatisfy({ same(Files.parent($0), Files.parent(first)) }) else { throw OperationError("Choose files from one folder.") }
+            let stem = sources.count == 1 ? Files.split(first.lastPathComponent, isFolder: isRealFolder(first)).stem : dir.lastPathComponent
+            let url = Files.child(dir, freeName(stem + ".zip", in: dir, isFolder: false))
+            do { try run("/usr/bin/zip", ["-qry", url.path] + sources.map { "./" + $0.lastPathComponent }, in: Files.parent(first)) }
+            catch { try? FileManager.default.removeItem(at: url); throw error } // only the unfinished zip made above
+            out.created = [url]
+        } catch { out.error = error }
+        return out
+    }
+
+    /// Unpacks each zip into a new folder of its name.
+    static func unzip(_ sources: [URL], in dir: URL) -> Outcome {
+        var out = Outcome()
+        do {
+            for src in sources {
+                let url = Files.child(dir, freeName(Files.split(src.lastPathComponent, isFolder: false).stem, in: dir, isFolder: true))
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+                out.created.append(url)
+                try run("/usr/bin/ditto", ["-x", "-k", src.path, url.path], in: dir)
+            }
+        } catch { out.error = error }
+        return out
+    }
+
+    private static func run(_ tool: String, _ arguments: [String], in dir: URL) throws {
+        let p = Process(), errors = Pipe()
+        p.executableURL = URL(fileURLWithPath: tool); p.arguments = arguments; p.currentDirectoryURL = dir
+        p.standardOutput = FileHandle.nullDevice; p.standardError = errors
+        try p.run()
+        let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        if p.terminationStatus != 0 { throw OperationError(text.isEmpty ? "The archive could not be processed." : text) }
+    }
+
     static func rename(_ url: URL, to name: String) throws -> URL {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty || name == "." || name == ".." || name.contains("/") || name.contains(":") {

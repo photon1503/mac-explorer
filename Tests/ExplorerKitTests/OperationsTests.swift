@@ -63,6 +63,15 @@ final class OperationsTests: TempCase {
         put("p/p/f", "keep")
         XCTAssertNotNil(go(["p/p"], ".", move: true, .replace).error); XCTAssertEqual(text("p/p/f"), "keep")
     }
+    func testZipAndShortcut() {
+        put("a/-odd name.txt", "odd")
+        let z = Operations.zip([at("a/-odd name.txt"), at("a/deep")], in: at("a"))
+        XCTAssertNil(z.error); XCTAssertEqual(z.created.map(\.lastPathComponent), ["a.zip"])
+        XCTAssertNil(Operations.unzip(z.created, in: at("a")).error)
+        XCTAssertEqual(text("a/a/-odd name.txt"), "odd"); XCTAssertEqual(text("a/a/deep/x.txt"), "deep")
+        put("a/bad.zip", "no zip"); XCTAssertNotNil(Operations.unzip([at("a/bad.zip")], in: at("a")).error)
+        XCTAssertNil(Operations.link([at("a/one.txt")], in: at("b")).error); XCTAssertEqual(text("b/one - Shortcut.txt"), "ONE")
+    }
     func testLinksStayLinks() throws {
         try FileManager.default.createSymbolicLink(at: at("a/link"), withDestinationURL: at("b"))
         XCTAssertNil(go(["a/link"], "b").error)

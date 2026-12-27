@@ -1,4 +1,5 @@
 import AppKit
+import Quartz
 
 /// The file list. Keys that Windows users expect are handled here.
 final class FileTable: NSTableView {
@@ -25,6 +26,14 @@ public final class ExplorerViewController: NSViewController {
 
     let table = FileTable(), tree = TreeController(), pathBar = PathBar()
     let filter = NSSearchField(), status = NSTextField(labelWithString: ""), spinner = NSProgressIndicator()
+    let icons = IconGrid(), preview = QLPreviewView(frame: .zero, style: .compact)!
+    private(set) var ribbon: Ribbon!
+    private let split = NSSplitView(), listScroll = NSScrollView(), iconScroll = NSScrollView()
+    private var splitReady = false, syncing = false
+    private var found: [FileItem]?, searchId = 0, searchTimer: Timer?
+    private(set) var searching = false
+    var layout: Layout { didSet { defaults.set(layout.rawValue, forKey: "layout"); showLayout() } }
+    static var recent: [URL] = []
     private let message = NSTextField(wrappingLabelWithString: "")
     private var buttons: [(FlatButton, () -> Bool)] = []
     let defaults: UserDefaults
@@ -57,6 +66,7 @@ public final class ExplorerViewController: NSViewController {
         let last = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0, isDirectory: false) }
         self.folder = Files.clean(folder ?? last.flatMap { Files.isFolder($0) ? $0 : nil } ?? FileManager.default.homeDirectoryForCurrentUser)
         showHidden = defaults.bool(forKey: "hidden")
+        layout = defaults.string(forKey: "layout").flatMap(Layout.init) ?? .details
         sort = Sorting(key: defaults.string(forKey: "sortKey").flatMap(Sorting.Key.init) ?? .name,
                        ascending: defaults.object(forKey: "sortUp") as? Bool ?? true)
         super.init(nibName: nil, bundle: nil)
@@ -67,22 +77,21 @@ public final class ExplorerViewController: NSViewController {
     // MARK: Layout
     public override func loadView() {
         let root = FillView(Theme.window)
-        let ribbon = makeRibbon(), nav = makeNav(), split = NSSplitView(), bottom = NSStackView(views: [status, spinner])
-        split.isVertical = true; split.dividerStyle = .thin
-        split.addArrangedSubview(tree.scroll); split.addArrangedSubview(makeList())
-        split.setHoldingPriority(.init(260), forSubviewAt: 0)
-        tree.scroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
-        let width = tree.scroll.widthAnchor.constraint(equalToConstant: 230); width.priority = .init(200); width.isActive = true
-        split.autosaveName = "tree"
+        ribbon = makeRibbon()
+        let nav = makeNav(), bottom = NSStackView(views: [status, spinner])
+        split.isVertical = true; split.dividerStyle = .thin; split.delegate = self
+        preview.isHidden = !defaults.bool(forKey: "preview"); tree.scroll.isHidden = defaults.bool(forKey: "noTree")
+        for (i, v) in [tree.scroll, makeList(), preview].enumerated() { split.addArrangedSubview(v); split.setHoldingPriority(.init(i == 1 ? 200 : 260), forSubviewAt: i) }
         status.font = .systemFont(ofSize: 12); status.textColor = Theme.dim; status.lineBreakMode = .byTruncatingMiddle
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
         bottom.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
-        for v in [ribbon, nav, split, bottom] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        NSLayoutConstraint.activate([ribbon, nav, split, bottom].flatMap {
+        let bars: [NSView] = [ribbon, nav, split, bottom]
+        for v in bars { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        NSLayoutConstraint.activate(bars.flatMap {
             [$0.leadingAnchor.constraint(equalTo: root.leadingAnchor), $0.trailingAnchor.constraint(equalTo: root.trailingAnchor)]
         } + [
-            ribbon.topAnchor.constraint(equalTo: root.topAnchor), ribbon.heightAnchor.constraint(equalToConstant: 70),
+            ribbon.topAnchor.constraint(equalTo: root.topAnchor),
             nav.topAnchor.constraint(equalTo: ribbon.bottomAnchor), nav.heightAnchor.constraint(equalToConstant: 40),
             split.topAnchor.constraint(equalTo: nav.bottomAnchor), split.bottomAnchor.constraint(equalTo: bottom.topAnchor),
             bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor), bottom.heightAnchor.constraint(equalToConstant: 24),
@@ -91,62 +100,102 @@ public final class ExplorerViewController: NSViewController {
         view = root
     }
 
-    private func makeRibbon() -> NSView {
-        let bar = FillView(Theme.ribbon), stack = NSStackView(), line = FillView(Theme.line)
-        stack.spacing = 2
-        func add(_ title: String, _ symbol: String, _ color: NSColor, _ tip: String, _ action: Selector, _ on: @escaping () -> Bool) {
-            let b = FlatButton(title, image: Theme.symbol(symbol, 20, color), target: self, action: action)
-            b.toolTip = tip; b.refusesFirstResponder = true
-            b.widthAnchor.constraint(greaterThanOrEqualToConstant: 62).isActive = true
-            b.heightAnchor.constraint(equalToConstant: 60).isActive = true
-            buttons.append((b, on)); stack.addArrangedSubview(b)
-        }
-        func gap() {
-            let v = FillView(Theme.line); stack.addArrangedSubview(v)
-            v.widthAnchor.constraint(equalToConstant: 1).isActive = true; v.heightAnchor.constraint(equalToConstant: 54).isActive = true
-        }
+    private func makeRibbon() -> Ribbon {
+        typealias B = Ribbon.Button
         let some = { [unowned self] in !self.selection.isEmpty }, free = { [unowned self] in !self.selection.isEmpty && !self.busy }
-        add("Copy", "doc.on.doc", Theme.blue, "Copy (⌘C)", #selector(copy(_:)), some)
-        add("Paste", "doc.on.clipboard", Theme.blue, "Paste (⌘V)", #selector(paste(_:))) { [unowned self] in self.canPaste }
-        add("Cut", "scissors", Theme.blue, "Cut (⌘X)", #selector(cut(_:)), free)
-        gap()
-        add("Delete", "xmark", Theme.red, "Move to Trash (⌘⌫)", #selector(deleteItems(_:)), free)
-        add("Rename", "character.cursor.ibeam", Theme.blue, "Rename (F2)", #selector(renameItem(_:)), free)
-        add("Undo", "arrow.uturn.backward", Theme.blue, "Undo the last move or rename (⌘Z)", #selector(undo(_:))) { [unowned self] in !Self.undoLog.isEmpty && !self.busy }
-        gap()
-        add("New folder", "folder.badge.plus", .pair(0xD9981A, 0xFFD86B), "New folder (⇧⌘N)", #selector(newFolder(_:))) { [unowned self] in !self.busy }
-        add("Properties", "info.circle", Theme.dim, "Properties (⌘I)", #selector(properties(_:))) { true }
-        add("Hidden items", "eye", Theme.blue, "Show or hide hidden items (⇧⌘.)", #selector(toggleHidden(_:))) { true }
-        for v in [stack, line] { v.translatesAutoresizingMaskIntoConstraints = false; bar.addSubview(v) }
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 6), stack.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            line.leadingAnchor.constraint(equalTo: bar.leadingAnchor), line.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-            line.bottomAnchor.constraint(equalTo: bar.bottomAnchor), line.heightAnchor.constraint(equalToConstant: 1),
-        ])
-        return bar
+        let idle = { [unowned self] in !self.busy }, paste = { [unowned self] in self.canPaste }
+        let gold = NSColor.pair(0xD9981A, 0xFFD86B), blue = Theme.blue, dim = Theme.dim
+        let home: [Ribbon.Group] = [
+            .init(title: "Clipboard", parts: [
+                .large(B(title: "Copy", symbol: "doc.on.doc", color: blue, tip: "Copy (⌘C)", action: #selector(copy(_:)), on: some)),
+                .large(B(title: "Paste", symbol: "doc.on.clipboard", color: blue, tip: "Paste (⌘V)", action: #selector(self.paste(_:)), on: paste)),
+                .small([B(title: "Cut", symbol: "scissors", color: blue, tip: "Cut (⌘X)", action: #selector(cut(_:)), on: free),
+                        B(title: "Copy path", symbol: "text.quote", color: dim, tip: "Copy the path as text", action: #selector(copyPath(_:))),
+                        B(title: "Paste shortcut", symbol: "arrowshape.turn.up.right", color: blue, tip: "Paste a link to the copied files", action: #selector(pasteShortcut(_:)), on: paste)]),
+            ]),
+            .init(title: "Organize", parts: [
+                .large(B(title: "Move to", symbol: "folder.badge.gearshape", color: gold, tip: "Move to another folder", action: #selector(moveTo(_:)), menu: true, on: free)),
+                .large(B(title: "Copy to", symbol: "folder.badge.person.crop", color: gold, tip: "Copy to another folder", action: #selector(copyTo(_:)), menu: true, on: free)),
+                .large(B(title: "Delete", symbol: "xmark", color: Theme.red, tip: "Move to Trash (⌘⌫)", action: #selector(deleteItems(_:)), on: free)),
+                .large(B(title: "Rename", symbol: "character.cursor.ibeam", color: blue, tip: "Rename (F2)", action: #selector(renameItem(_:)), on: free)),
+                .large(B(title: "Undo", symbol: "arrow.uturn.backward", color: blue, tip: "Undo the last move or rename (⌘Z)", action: #selector(undo(_:)), on: { [unowned self] in !Self.undoLog.isEmpty && !self.busy })),
+            ]),
+            .init(title: "New", parts: [
+                .large(B(title: "New folder", symbol: "folder.badge.plus", color: gold, tip: "New folder (⇧⌘N)", action: #selector(newFolder(_:)), on: idle)),
+                .small([B(title: "Text file", symbol: "doc.badge.plus", color: dim, tip: "New text document", action: #selector(newTextFile(_:)), on: idle)]),
+            ]),
+            .init(title: "Open", parts: [
+                .large(B(title: "Properties", symbol: "info.circle", color: dim, tip: "Properties (⌘I)", action: #selector(properties(_:)))),
+                .small([B(title: "Open", symbol: "arrow.up.forward.square", color: blue, tip: "Open (Return)", action: #selector(openSelection(_:)), on: some),
+                        B(title: "Open with", symbol: "app.badge", color: blue, tip: "Choose an app", action: #selector(openWithMenu(_:)), menu: true, on: some),
+                        B(title: "Edit", symbol: "pencil", color: dim, tip: "Open in TextEdit", action: #selector(editText(_:)), on: { [unowned self] in self.selection.contains { !$0.isFolder && !$0.isPackage } })]),
+            ]),
+            .init(title: "Select", parts: [
+                .small([B(title: "Select all", symbol: "checklist", color: blue, tip: "Select all (⌘A)", action: #selector(selectAllItems(_:))),
+                        B(title: "Select none", symbol: "square.dashed", color: blue, tip: "Select none", action: #selector(selectNone(_:))),
+                        B(title: "Invert", symbol: "square.on.square.dashed", color: blue, tip: "Invert the selection", action: #selector(invertSelection(_:)))]),
+            ]),
+        ]
+        let share: [Ribbon.Group] = [
+            .init(title: "Send", parts: [
+                .large(B(title: "Share", symbol: "square.and.arrow.up", color: blue, tip: "Share with an app", action: #selector(shareItems(_:)), on: some)),
+                .large(B(title: "Email", symbol: "envelope", color: blue, tip: "New mail with these files", action: #selector(emailItems(_:)), on: some)),
+                .large(B(title: "AirDrop", symbol: "dot.radiowaves.left.and.right", color: blue, tip: "Send with AirDrop", action: #selector(airDropItems(_:)), on: some)),
+            ]),
+            .init(title: "Compress", parts: [
+                .large(B(title: "Zip", symbol: "doc.zipper", color: gold, tip: "Put into a zip file", action: #selector(zipItems(_:)), on: free)),
+                .large(B(title: "Extract", symbol: "shippingbox", color: gold, tip: "Unpack into a new folder", action: #selector(unzipItems(_:)), on: { [unowned self] in !self.busy && !self.zips.isEmpty })),
+            ]),
+        ]
+        func view(_ l: Layout, _ title: String, _ symbol: String, _ a: Selector) -> Ribbon.Part {
+            .large(B(title: title, symbol: symbol, color: blue, tip: title, action: a, lit: { [unowned self] in self.layout == l }))
+        }
+        let look: [Ribbon.Group] = [
+            .init(title: "Panes", parts: [
+                .large(B(title: "Navigation", symbol: "sidebar.left", color: blue, tip: "Show or hide the folder tree", action: #selector(toggleTree(_:)), lit: { [unowned self] in !self.tree.scroll.isHidden })),
+                .large(B(title: "Preview", symbol: "sidebar.right", color: blue, tip: "Show or hide the preview", action: #selector(togglePreview(_:)), lit: { [unowned self] in !self.preview.isHidden })),
+            ]),
+            .init(title: "Layout", parts: [
+                view(.large, "Large icons", "square.grid.2x2", #selector(largeIcons(_:))), view(.medium, "Medium icons", "square.grid.3x3", #selector(mediumIcons(_:))),
+                view(.details, "Details", "list.bullet", #selector(details(_:))),
+            ]),
+            .init(title: "Current view", parts: [
+                .large(B(title: "Sort by", symbol: "arrow.up.arrow.down", color: blue, tip: "Sort by", action: #selector(sortMenu(_:)), menu: true)),
+                .small([B(title: "Fit columns", symbol: "arrow.left.and.right", color: dim, tip: "Make all columns fit their contents", action: #selector(fitColumns(_:)), on: { [unowned self] in self.layout == .details }),
+                        B(title: "Refresh", symbol: "arrow.clockwise", color: dim, tip: "Refresh (F5)", action: #selector(refresh(_:)))]),
+            ]),
+            .init(title: "Show/hide", parts: [
+                .large(B(title: "Hidden items", symbol: "eye", color: blue, tip: "Show or hide hidden items (⇧⌘.)", action: #selector(toggleHidden(_:)), lit: { [unowned self] in self.showHidden })),
+            ]),
+        ]
+        let r = Ribbon(file: #selector(fileMenu(_:)), target: self, tabs: [("Home", home), ("Share", share), ("View", look)])
+        r.isFolded = defaults.bool(forKey: "folded")
+        r.onFold = { [unowned self] in self.defaults.set($0, forKey: "folded") }
+        return r
     }
 
     private func makeNav() -> NSView {
         func arrow(_ symbol: String, _ name: String, _ tip: String, _ action: Selector, _ on: @escaping () -> Bool) -> NSView {
-            let b = FlatButton("", image: Theme.symbol(symbol, 14, Theme.text), target: self, action: action)
+            let b = FlatButton("", image: Theme.symbol(symbol, symbol == "chevron.down" ? 9 : 14, Theme.text, canvas: NSSize(width: 18, height: 18)), target: self, action: action)
             b.toolTip = tip; b.setAccessibilityLabel(name); b.refusesFirstResponder = true
-            b.widthAnchor.constraint(equalToConstant: 30).isActive = true; b.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            b.widthAnchor.constraint(equalToConstant: symbol == "chevron.down" ? 18 : 30).isActive = true; b.heightAnchor.constraint(equalToConstant: 28).isActive = true
             buttons.append((b, on)); return b
         }
         pathBar.drops = self
         pathBar.onOpen = { [unowned self] in self.open($0) }
         pathBar.onTyped = { [unowned self] in self.typed($0) }
-        filter.placeholderString = "Filter this folder"; filter.font = Theme.font
+        filter.font = Theme.font
         filter.target = self; filter.action = #selector(filterChanged(_:)); filter.sendsSearchStringImmediately = true; filter.delegate = self
         let bar = NSStackView(views: [
             arrow("arrow.left", "Back", "Back (⌥←)", #selector(goBack(_:))) { [unowned self] in !self.back.isEmpty },
             arrow("arrow.right", "Forward", "Forward (⌥→)", #selector(goForward(_:))) { [unowned self] in !self.forward.isEmpty },
+            arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty },
             arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in self.folder.path != "/" },
             pathBar,
             arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true },
             filter,
         ])
-        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[2])
+        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[3])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
         filter.widthAnchor.constraint(equalToConstant: 200).isActive = true
@@ -154,10 +203,10 @@ public final class ExplorerViewController: NSViewController {
     }
 
     private func makeList() -> NSView {
-        for (key, title, width) in [("name", "Name", 320.0), ("date", "Date modified", 150), ("type", "Type", 170), ("size", "Size", 85)] {
+        for (key, title, width) in [("name", "Name", 320.0), ("date", "Date modified", 150), ("type", "Type", 170), ("size", "Size", 85), ("where", "Folder", 260)] {
             let c = NSTableColumn(identifier: .init(key))
             c.title = title; c.width = width; c.minWidth = 50; c.maxWidth = 2000
-            c.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: true)
+            if key == "where" { c.isHidden = true } else { c.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: true) }
             if key == "size" { c.headerCell.alignment = .right }
             table.addTableColumn(c)
         }
@@ -173,17 +222,83 @@ public final class ExplorerViewController: NSViewController {
         table.setAccessibilityLabel("Files")
         let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false; table.menu = menu
         if defaults === UserDefaults.standard { table.autosaveName = "files"; table.autosaveTableColumns = true }
-        let scroll = NSScrollView()
+        let scroll = listScroll
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
         scroll.backgroundColor = Theme.window; scroll.borderType = .noBorder
         message.textColor = Theme.dim; message.font = Theme.font; message.isHidden = true; message.isSelectable = false
         message.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(message)
+        let flow = NSCollectionViewFlowLayout()
+        flow.sectionInset = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8); flow.minimumInteritemSpacing = 4; flow.minimumLineSpacing = 6
+        icons.collectionViewLayout = flow; icons.dataSource = self; icons.delegate = self
+        icons.isSelectable = true; icons.allowsMultipleSelection = true; icons.allowsEmptySelection = true; icons.backgroundColors = [Theme.window]
+        icons.register(IconItem.self, forItemWithIdentifier: IconItem.id); icons.registerForDraggedTypes(DragTypes.all)
+        icons.setAccessibilityLabel("Files")
+        icons.onKey = { [unowned self] in self.key($0) }
+        icons.onOpen = { [unowned self] in self.openRow($0) }
+        icons.onMenu = { [unowned self] i in
+            if let i = i { if !self.table.selectedRowIndexes.contains(i) { self.table.selectRowIndexes([i], byExtendingSelection: false) } } else { self.table.deselectAll(nil) }
+            return self.table.menu
+        }
+        iconScroll.documentView = icons; iconScroll.hasVerticalScroller = true; iconScroll.autohidesScrollers = true
+        iconScroll.backgroundColor = Theme.window; iconScroll.borderType = .noBorder
+        let box = NSView()
+        for v in [scroll, iconScroll] {
+            v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v)
+            NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: box.topAnchor), v.bottomAnchor.constraint(equalTo: box.bottomAnchor), v.leadingAnchor.constraint(equalTo: box.leadingAnchor), v.trailingAnchor.constraint(equalTo: box.trailingAnchor)])
+        }
+        box.addSubview(message)
         NSLayoutConstraint.activate([
             message.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 46), message.leadingAnchor.constraint(equalTo: scroll.leadingAnchor, constant: 18),
             message.widthAnchor.constraint(lessThanOrEqualToConstant: 460), message.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor, constant: -18),
         ])
-        return scroll
+        return box
+    }
+
+    // MARK: Layout of files, and the panes beside them
+    var listView: NSView { layout == .details ? table : icons }
+    func focusList() { view.window?.makeFirstResponder(listView) }
+    private func showLayout() {
+        listScroll.isHidden = layout != .details; iconScroll.isHidden = layout == .details
+        if layout != .details { (icons.collectionViewLayout as? NSCollectionViewFlowLayout)?.itemSize = NSSize(width: layout.iconSize + (layout == .large ? 30 : 52), height: layout.iconSize + 46) }
+        icons.reloadData(); syncIcons(); focusList(); ribbon.update()
+    }
+    private func syncIcons() {
+        guard layout != .details, !syncing else { return }
+        syncing = true; icons.selectionIndexPaths = Set(table.selectedRowIndexes.map { IndexPath(item: $0, section: 0) }); syncing = false
+    }
+    func iconsPicked() {
+        guard !syncing else { return }
+        syncing = true; table.selectRowIndexes(IndexSet(icons.selectionIndexPaths.map(\.item)), byExtendingSelection: false); syncing = false
+        update()
+    }
+    @objc func details(_ sender: Any?) { layout = .details }
+    @objc func mediumIcons(_ sender: Any?) { layout = .medium }
+    @objc func largeIcons(_ sender: Any?) { layout = .large }
+    @objc func toggleTree(_ sender: Any?) {
+        tree.scroll.isHidden.toggle(); defaults.set(tree.scroll.isHidden, forKey: "noTree")
+        placeDividers(); ribbon.update()
+    }
+    @objc func togglePreview(_ sender: Any?) {
+        preview.isHidden.toggle(); defaults.set(!preview.isHidden, forKey: "preview")
+        placeDividers(); update()
+    }
+    @objc func fitColumns(_ sender: Any?) {
+        for (i, c) in table.tableColumns.enumerated() where !c.isHidden {
+            let texts = items.prefix(2000).map { text(of: $0, in: c.identifier.rawValue) } + [c.title + "  "]
+            let widest = texts.map { ($0 as NSString).size(withAttributes: [.font: Theme.font]).width }.max() ?? 80
+            table.tableColumns[i].width = min(900, widest + (i == 0 ? 40 : 14))
+        }
+    }
+    private func placeDividers() {
+        splitReady = false; split.adjustSubviews()
+        let tree_ = defaults.double(forKey: "treeWidth"), side = defaults.double(forKey: "previewWidth")
+        if !tree.scroll.isHidden { split.setPosition(tree_ > 0 ? tree_ : 230, ofDividerAt: 0) }
+        if !preview.isHidden { split.setPosition(split.bounds.width - (side > 0 ? side : 280), ofDividerAt: 1) }
+        splitReady = true
+    }
+    public override func viewDidLayout() {
+        super.viewDidLayout()
+        if !splitReady, split.bounds.width > 300 { placeDividers() }
     }
 
     public override func viewDidLoad() {
@@ -195,9 +310,9 @@ public final class ExplorerViewController: NSViewController {
             ws.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(windowActive(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
-        load(select: nil, keep: false)
+        showLayout(); load(select: nil, keep: false)
     }
-    public override func viewDidAppear() { super.viewDidAppear(); view.window?.makeFirstResponder(table) }
+    public override func viewDidAppear() { super.viewDidAppear(); focusList() }
 
     @objc private func disksChanged() {
         tree.reloadPlaces()
@@ -216,10 +331,11 @@ public final class ExplorerViewController: NSViewController {
     private func show(_ url: URL, select: [String]? = nil, focusList: Bool = true) {
         let same = url.path == folder.path
         folder = url
-        if !same { filter.stringValue = "" }
+        if !same { clearSearch() } else if !filter.stringValue.isEmpty { search(after: 0) }
+        Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0); Self.recent = Array(Self.recent.prefix(12))
         defaults.set(url.path, forKey: "folder")
         load(select: select, keep: same)
-        if focusList { view.window?.makeFirstResponder(table) }
+        if focusList { self.focusList() }
     }
     @objc func goBack(_ sender: Any?) { if let u = back.popLast() { forward.append(folder); show(u) } }
     @objc func goForward(_ sender: Any?) { if let u = forward.popLast() { back.append(folder); show(u) } }
@@ -229,7 +345,7 @@ public final class ExplorerViewController: NSViewController {
     @objc func findInFolder(_ sender: Any?) { view.window?.makeFirstResponder(filter) }
 
     func typed(_ text: String) {
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { view.window?.makeFirstResponder(table); return }
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { focusList(); return }
         let url = Files.typed(text, in: folder)
         if Files.isFolder(url), !NSWorkspace.shared.isFilePackage(atPath: url.path) { open(url) }
         else if Operations.exists(url) { open(Files.parent(url), select: [url.lastPathComponent]) }
@@ -240,7 +356,8 @@ public final class ExplorerViewController: NSViewController {
     private func load(select: [String]?, keep: Bool) {
         loadId += 1
         let id = loadId, dir = folder
-        if !keep { all = []; items = []; table.reloadData(); message.isHidden = true; table.scroll(.zero) }
+        if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); message.isHidden = true; table.scroll(.zero) }
+        filter.placeholderString = "Search \(dir.path == "/" ? "this disk" : dir.lastPathComponent)"
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
         watch(dir); update()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -249,8 +366,8 @@ public final class ExplorerViewController: NSViewController {
                 guard let self = self, id == self.loadId else { return }
                 if self.renaming != nil { self.reloadSoon(); return }
                 switch result {
-                case .success(let list): self.all = list; self.message.stringValue = ""
-                case .failure(let error): self.all = []; self.message.stringValue = Self.explain(error)
+                case .success(let list): self.all = list; self.failedToRead = false; self.message.stringValue = ""
+                case .failure(let error): self.all = []; self.failedToRead = true; self.message.stringValue = Self.explain(error)
                 }
                 self.arrange(select: select)
                 keep ? self.tree.refresh(current: dir) : self.tree.reveal(dir)
@@ -258,17 +375,24 @@ public final class ExplorerViewController: NSViewController {
         }
     }
     func arrange(select: [String]? = nil) {
-        let names = Set(select ?? selection.map(\.name))
-        items = Files.arrange(all, by: sort, showHidden: showHidden, filter: filter.stringValue)
-        table.reloadData()
-        let rows = IndexSet(items.indices.filter { names.contains(items[$0].name) })
+        let paths = Set(select?.map { Files.child(folder, $0).path } ?? selection.map(\.url.path))
+        found = found?.filter { Operations.exists($0.url) }
+        table.tableColumn(withIdentifier: .init("where"))?.isHidden = found == nil
+        items = Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: filter.stringValue)
+        table.reloadData(); icons.reloadData()
+        let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) })
         table.selectRowIndexes(rows, byExtendingSelection: false)
-        if select != nil, let first = rows.first { table.scrollRowToVisible(first) }
-        let failed = !message.stringValue.isEmpty && message.tag == 0 && all.isEmpty && message.stringValue != Self.empty
-        if !failed { message.stringValue = filter.stringValue.isEmpty ? Self.empty : "No items match your filter." }
+        syncIcons()
+        if select != nil, let first = rows.first {
+            table.scrollRowToVisible(first)
+            if layout != .details { icons.layoutSubtreeIfNeeded(); icons.scrollToItems(at: [IndexPath(item: first, section: 0)], scrollPosition: .nearestHorizontalEdge) }
+        }
+        let failed = !message.stringValue.isEmpty && message.tag == 0 && all.isEmpty && message.stringValue.isEmpty == false && failedToRead
+        if !failed { message.stringValue = filter.stringValue.isEmpty ? Self.empty : searching ? "Searching…" : "No items match your search." }
         message.isHidden = !items.isEmpty
         update()
     }
+    private var failedToRead = false
     private static let empty = "This folder is empty."
 
     static func explain(_ error: Error) -> String {
@@ -281,7 +405,37 @@ public final class ExplorerViewController: NSViewController {
     }
 
     @objc func refresh(_ sender: Any?) { load(select: nil, keep: true) }
-    @objc func filterChanged(_ sender: Any?) { arrange() }
+
+    // MARK: Search. The open folder answers at once, the folders below it follow.
+    @objc func filterChanged(_ sender: Any?) { stopSearch(); arrange(); if !filter.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { search(after: 0.3) } }
+    private func stopSearch() { searchId += 1; searchTimer?.invalidate(); found = nil; if searching { searching = false; spinner.stopAnimation(nil) } }
+    func clearSearch() { filter.stringValue = ""; stopSearch() }
+    private func search(after delay: TimeInterval) {
+        searchId += 1; searchTimer?.invalidate()
+        let id = searchId, dir = folder, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
+        searching = true; spinner.startAnimation(nil); update()
+        searchTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var hits: [FileItem] = [], shown = Date(), stop = false
+                func send(_ done: Bool) {
+                    let list = hits
+                    DispatchQueue.main.sync {
+                        guard let self = self, id == self.searchId else { stop = true; return }
+                        if done { self.searching = false; if !self.busy { self.spinner.stopAnimation(nil) } }
+                        if self.renaming == nil { self.found = list; self.arrange() }
+                    }
+                }
+                let options: FileManager.DirectoryEnumerationOptions = hidden ? [.skipsPackageDescendants] : [.skipsPackageDescendants, .skipsHiddenFiles]
+                let walk = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: options)
+                while !stop, hits.count < 5000 {
+                    guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
+                    if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.clean(url))) }
+                    if Date().timeIntervalSince(shown) > 0.4 { shown = Date(); send(false) }
+                }
+                if !stop { send(true) }
+            }
+        }
+    }
     @objc func toggleHidden(_ sender: Any?) { showHidden.toggle(); tree.showHidden = showHidden; arrange(); tree.refresh(current: folder) }
 
     /// Follows changes that other apps make in the open folder.
@@ -308,9 +462,14 @@ public final class ExplorerViewController: NSViewController {
     func setBusy(_ on: Bool) { busy = on; on ? spinner.startAnimation(nil) : spinner.stopAnimation(nil); update() }
 
     func update() {
-        for (b, on) in buttons { b.isEnabled = on(); if b.action == #selector(toggleHidden(_:)) { b.isLit = showHidden } }
+        for (b, on) in buttons { b.isEnabled = on() }
+        ribbon.update()
+        if !preview.isHidden {
+            let one = selection.count == 1 ? selection[0].url : nil
+            if (preview.previewItem as? NSURL) as URL? != one { preview.previewItem = one.map { $0 as NSURL } }
+        }
         guard !busy else { return }
-        let s = selection, away = all.count - items.count
+        let s = selection, away = found == nil ? all.count - items.count : 0
         func count(_ n: Int) -> String { n == 1 ? "1 item" : "\(n) items" }
         var text = count(items.count) + (away > 0 ? " (\(away) not shown)" : "")
         if !s.isEmpty {
@@ -318,6 +477,7 @@ public final class ExplorerViewController: NSViewController {
             let size = s.compactMap(\.size).reduce(0, +)
             if size > 0 { text += "     " + Self.size(size) }
         }
+        if searching { text += "     Searching…" }
         status.stringValue = text
     }
     static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
@@ -353,12 +513,19 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
             NSLayoutConstraint.activate([t.leadingAnchor.constraint(equalTo: c.leadingAnchor), t.trailingAnchor.constraint(equalTo: c.trailingAnchor), t.centerYAnchor.constraint(equalTo: c.centerYAnchor)])
             return c
         }()
-        switch id.rawValue {
-        case "date": label.textField?.stringValue = item.modified.map(Self.date.string) ?? ""
-        case "type": label.textField?.stringValue = item.type + (item.isLink ? " (link)" : "")
-        default: label.textField?.stringValue = item.size.map(Self.size) ?? ""
-        }
+        label.textField?.stringValue = text(of: item, in: id.rawValue)
         return label
+    }
+    func text(of item: FileItem, in column: String) -> String {
+        switch column {
+        case "name": return item.name
+        case "date": return item.modified.map(Self.date.string) ?? ""
+        case "type": return item.type + (item.isLink ? " (link)" : "")
+        case "size": return item.size.map(Self.size) ?? ""
+        default:
+            let dir = Files.parent(item.url).path
+            return dir == folder.path ? "" : String(dir.dropFirst(folder.path == "/" ? 1 : folder.path.count + 1))
+        }
     }
     public func tableView(_ v: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
         guard let d = v.sortDescriptors.first, let key = d.key.flatMap(Sorting.Key.init) else { return }
@@ -366,7 +533,7 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
         defaults.set(key.rawValue, forKey: "sortKey"); defaults.set(d.ascending, forKey: "sortUp")
         arrange()
     }
-    public func tableViewSelectionDidChange(_ note: Notification) { update() }
+    public func tableViewSelectionDidChange(_ note: Notification) { if !syncing { syncIcons(); update() } }
     public func tableView(_ v: NSTableView, typeSelectStringFor column: NSTableColumn?, row: Int) -> String? {
         column?.identifier.rawValue == "name" ? items[row].name : nil
     }
@@ -428,5 +595,17 @@ extension ExplorerViewController: DropHandler {
             }
         }
         return true
+    }
+}
+
+extension ExplorerViewController: NSSplitViewDelegate {
+    public func splitView(_ v: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { i == 0 ? 110 : p + 200 }
+    public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { p - (i == 0 ? 200 : 120) }
+    public func splitView(_ v: NSSplitView, shouldAdjustSizeOfSubview sub: NSView) -> Bool { sub !== tree.scroll && sub !== preview }
+    public func splitViewDidResizeSubviews(_ note: Notification) {
+        // Only a drag of the divider carries its index.
+        guard note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
+        if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }
+        if !preview.isHidden { defaults.set(Double(preview.frame.width), forKey: "previewWidth") }
     }
 }

@@ -68,6 +68,110 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         work("Undo did not finish.", in: last.first.map { Files.parent($0.from) }, { Operations.undo(last) })
     }
 
+    @objc func pasteShortcut(_ sender: Any?) {
+        guard canPaste else { return }
+        let files = DragTypes.files(.general), dir = folder
+        work("Not every shortcut was made.", in: dir, { Operations.link(files, in: dir) })
+    }
+
+    // MARK: Ribbon menus
+    /// Opens a menu below the button that was pressed.
+    private func drop(_ menu: NSMenu, below sender: Any?) {
+        guard let v = sender as? NSView else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: v.isFlipped ? v.bounds.height + 2 : -2), in: v)
+    }
+    func folderMenu(_ action: Selector) -> NSMenu {
+        let m = NSMenu()
+        for u in Self.recent where u.path != folder.path {
+            let i = m.addItem(withTitle: u.path == "/" ? "/" : u.lastPathComponent, action: action, keyEquivalent: "")
+            i.target = self; i.representedObject = u; i.toolTip = u.path; i.image = Theme.folder
+        }
+        return m
+    }
+    @objc func historyMenu(_ sender: Any?) { drop(folderMenu(#selector(openRecent(_:))), below: sender) }
+    @objc private func openRecent(_ sender: NSMenuItem) { if let u = sender.representedObject as? URL { open(u) } }
+    @objc func moveTo(_ sender: Any?) { sendMenu(#selector(moveToFolder(_:)), sender) }
+    @objc func copyTo(_ sender: Any?) { sendMenu(#selector(copyToFolder(_:)), sender) }
+    private func sendMenu(_ action: Selector, _ sender: Any?) {
+        let m = folderMenu(action)
+        if !m.items.isEmpty { m.addItem(.separator()) }
+        m.addItem(withTitle: "Choose location…", action: action, keyEquivalent: "").target = self
+        drop(m, below: sender)
+    }
+    @objc func moveToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: true) }
+    @objc func copyToFolder(_ sender: NSMenuItem) { send(to: sender.representedObject as? URL, move: false) }
+    private func send(to dir: URL?, move: Bool) {
+        let files = selection.map(\.url)
+        if let dir = dir { transfer(files, to: dir, move: move); return }
+        let p = NSOpenPanel()
+        p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
+        p.prompt = move ? "Move" : "Copy"; p.message = "Choose a folder."; p.directoryURL = folder
+        if p.runModal() == .OK, let u = p.url { transfer(files, to: Files.clean(u), move: move) }
+    }
+    @objc func fileMenu(_ sender: Any?) {
+        let m = NSMenu()
+        m.addItem(withTitle: "Open New Window", action: #selector(AppDelegate.newWindow(_:)), keyEquivalent: "n")
+        m.addItem(withTitle: "Open New Tab", action: #selector(AppDelegate.newTab(_:)), keyEquivalent: "t")
+        m.addItem(withTitle: "Open in Terminal", action: #selector(openTerminal(_:)), keyEquivalent: "").target = self
+        m.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self
+        m.addItem(.separator())
+        m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        drop(m, below: sender)
+    }
+    @objc func openWithMenu(_ sender: Any?) { let m = NSMenu(); m.autoenablesItems = false; fillOpenWith(m); drop(m, below: sender) }
+    @objc func sortMenu(_ sender: Any?) {
+        let m = NSMenu()
+        for (key, title) in [(Sorting.Key.name, "Name"), (.date, "Date modified"), (.type, "Type"), (.size, "Size")] {
+            let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = key.rawValue; i.state = sort.key == key ? .on : .off
+        }
+        m.addItem(.separator())
+        for (up, title) in [(true, "Ascending"), (false, "Descending")] {
+            let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = up; i.state = sort.ascending == up ? .on : .off
+        }
+        drop(m, below: sender)
+    }
+    @objc func sortBy(_ sender: NSMenuItem) {
+        // The table reports the change, which sorts and saves it.
+        table.sortDescriptors = [NSSortDescriptor(key: sender.representedObject as? String ?? sort.key.rawValue, ascending: sender.representedObject as? Bool ?? sort.ascending)]
+        ribbon.update()
+    }
+
+    @objc func selectAllItems(_ sender: Any?) { table.selectAll(nil); focusList() }
+    @objc func selectNone(_ sender: Any?) { table.deselectAll(nil); focusList() }
+    @objc func invertSelection(_ sender: Any?) {
+        table.selectRowIndexes(IndexSet(items.indices).subtracting(table.selectedRowIndexes), byExtendingSelection: false); focusList()
+    }
+
+    // MARK: Sharing
+    @objc func shareItems(_ sender: Any?) {
+        let v = sender as? NSView ?? listView
+        NSSharingServicePicker(items: selection.map(\.url)).show(relativeTo: v.bounds, of: v, preferredEdge: .minY)
+    }
+    private func share(_ name: NSSharingService.Name, _ what: String) {
+        let files = selection.map(\.url)
+        guard let s = NSSharingService(named: name), s.canPerform(withItems: files) else { _ = ask("\(what) is not available for these items.", "", ["OK"], false); return }
+        s.perform(withItems: files)
+    }
+    @objc func emailItems(_ sender: Any?) { share(.composeEmail, "Email") }
+    @objc func airDropItems(_ sender: Any?) { share(.sendViaAirDrop, "AirDrop") }
+    var zips: [URL] { selection.filter { $0.name.lowercased().hasSuffix(".zip") }.map(\.url) }
+    @objc func zipItems(_ sender: Any?) {
+        let files = selection.map(\.url), dir = folder
+        work("The zip file could not be made.", in: dir, { Operations.zip(files, in: dir) })
+        if busy { status.stringValue = "Compressing…" }
+    }
+    @objc func unzipItems(_ sender: Any?) {
+        let files = zips, dir = folder
+        work("The zip file could not be unpacked.", in: dir, { Operations.unzip(files, in: dir) })
+        if busy { status.stringValue = "Extracting…" }
+    }
+    @objc func editText(_ sender: Any?) {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") else { return }
+        launch(selection.filter { !$0.isFolder && !$0.isPackage }.map(\.url), with: app)
+    }
+
     // MARK: Changing files
     @objc func deleteItems(_ sender: Any?) {
         let s = selection
@@ -88,23 +192,30 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         guard !busy else { return }
         do {
             let url = try make(folder)
-            filter.stringValue = ""
+            clearSearch()
             renameWhenShown(url, tries: 40)
         } catch { report("The item could not be created.", error) }
     }
     private func renameWhenShown(_ url: URL, tries: Int) {
         if tries == 40 { open(folder, select: [url.lastPathComponent]) }
-        if items.contains(where: { $0.name == url.lastPathComponent }) { beginRename(url.lastPathComponent) }
+        if items.contains(where: { $0.name == url.lastPathComponent }) { beginRename(url) }
         else if tries > 0, folder.path == Files.parent(url).path {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.renameWhenShown(url, tries: tries - 1) }
         }
     }
 
-    @objc func renameItem(_ sender: Any?) { if let s = selection.first, !busy { beginRename(s.name) } }
-    func beginRename(_ name: String) {
-        guard renaming == nil, let row = items.firstIndex(where: { $0.name == name }) else { return }
+    @objc func renameItem(_ sender: Any?) { if let s = selection.first, !busy { beginRename(s.url) } }
+    func beginRename(_ url: URL) {
+        guard renaming == nil, let row = items.firstIndex(where: { $0.url.path == url.path }) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false); table.scrollRowToVisible(row)
-        guard let field = (table.view(atColumn: table.column(withIdentifier: .init("name")), row: row, makeIfNecessary: true) as? NameCell)?.textField else { return }
+        let field: NSTextField?
+        if layout == .details {
+            field = (table.view(atColumn: table.column(withIdentifier: .init("name")), row: row, makeIfNecessary: true) as? NameCell)?.textField
+        } else {
+            icons.scrollToItems(at: [IndexPath(item: row, section: 0)], scrollPosition: .nearestHorizontalEdge); icons.layoutSubtreeIfNeeded()
+            field = icons.item(at: row)?.textField
+        }
+        guard let field = field else { return }
         renaming = (field, items[row].url, false)
         field.isEditable = true; field.delegate = self
         field.drawsBackground = true; field.backgroundColor = Theme.window
@@ -119,19 +230,19 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         endRename()
         r.field.stringValue = old
         DispatchQueue.main.async {
-            if [NSTextMovement.return, .cancel].map(\.rawValue).contains(note.userInfo?["NSTextMovement"] as? Int ?? -1) || r.cancelled { self.view.window?.makeFirstResponder(self.table) }
+            if [NSTextMovement.return, .cancel].map(\.rawValue).contains(note.userInfo?["NSTextMovement"] as? Int ?? -1) || r.cancelled { self.focusList() }
             guard !r.cancelled, name != old, !name.isEmpty else { return }
             do {
                 let to = try Operations.rename(r.url, to: name)
                 Self.undoLog.append([(r.url, to)])
-                self.open(self.folder, select: [to.lastPathComponent], focusList: false)
+                self.open(self.folder, select: Files.parent(to).path == self.folder.path ? [to.lastPathComponent] : nil, focusList: false)
             } catch { self.report("“\(old)” could not be renamed.", error) }
         }
     }
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         if control === filter {
             if command == #selector(insertNewline(_:)) || command == #selector(moveDown(_:)) {
-                view.window?.makeFirstResponder(table)
+                focusList()
                 if !items.isEmpty { table.selectRowIndexes([0], byExtendingSelection: false) }
                 return true
             }
@@ -139,12 +250,13 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         }
         guard control === renaming?.field, command == #selector(cancelOperation(_:)) else { return false }
         renaming?.cancelled = true
-        view.window?.makeFirstResponder(table)
+        focusList()
         return true
     }
 
     // MARK: Opening
-    @objc func doubleClick(_ sender: Any?) { if items.indices.contains(table.clickedRow) { open([items[table.clickedRow]]) } }
+    @objc func doubleClick(_ sender: Any?) { openRow(table.clickedRow) }
+    func openRow(_ i: Int) { if items.indices.contains(i) { open([items[i]]) } }
     @objc func openSelection(_ sender: Any?) { open(selection) }
     private func open(_ list: [FileItem]) {
         if list.count == 1, list[0].isFolder { open(list[0].url); return }
@@ -255,6 +367,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
             let with = menu.addItem(withTitle: "Open With", action: nil, keyEquivalent: ""), sub = NSMenu()
             sub.delegate = self; sub.autoenablesItems = false; with.submenu = sub; line()
             add("Cut", #selector(cut(_:)), "x"); add("Copy", #selector(copy(_:)), "c"); line()
+            add("Compress to Zip", #selector(zipItems(_:))); if !zips.isEmpty { add("Extract", #selector(unzipItems(_:))) }; line()
             add("Delete", #selector(deleteItems(_:)), "\u{8}"); add("Rename", #selector(renameItem(_:)), String(UnicodeScalar(NSF2FunctionKey)!), []); line()
         }
         add("Copy Path", #selector(copyPath(_:))); add("Show in Finder", #selector(showInFinder(_:))); add("Properties", #selector(properties(_:)), "i")

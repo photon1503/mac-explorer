@@ -64,6 +64,9 @@ final class WindowTests: TempCase {
         select("photo.jpg"); window.makeFirstResponder(vc.table); settle()
         window.appearance = NSAppearance(named: .aqua); settle(0.2); picture("light")
         window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("dark")
+        window.appearance = NSAppearance(named: .aqua)
+        vc.ribbon.tabs[1].performClick(nil); settle(0.2); picture("share")
+        vc.ribbon.tabs[2].performClick(nil); vc.togglePreview(nil); vc.largeIcons(nil); settle(1); picture("icons")
     }
     func testGoingAround() {
         openFolder("Documents/Letters"); XCTAssertEqual(vc.items.map(\.name), ["a.txt"])
@@ -104,6 +107,37 @@ final class WindowTests: TempCase {
         answers = [1]; vc.deleteItems(nil); settle(); XCTAssertTrue(Operations.exists(at("Documents/Neu")))
         answers = [0]; vc.deleteItems(nil); wait { !Operations.exists(self.at("Documents/Neu")) }
     }
+    func testIconView() throws {
+        vc.largeIcons(nil); settle()
+        XCTAssertTrue(window.firstResponder === vc.icons)
+        let i = try XCTUnwrap(vc.items.firstIndex { $0.name == "notes.txt" })
+        vc.icons.selectionIndexPaths = [IndexPath(item: i, section: 0)]; vc.iconsPicked()
+        XCTAssertEqual(vc.selection.map(\.name), ["notes.txt"])
+        vc.invertSelection(nil); XCTAssertEqual(vc.icons.selectionIndexPaths.count, 5)
+        select("notes.txt"); vc.renameItem(nil)
+        let e = try XCTUnwrap(window.firstResponder as? NSTextView)
+        e.insertText("plan", replacementRange: e.selectedRange()); e.insertNewline(nil)
+        wait { self.vc.selection.map(\.name) == ["plan.txt"] }; XCTAssertTrue(Operations.exists(at("Documents/plan.txt")))
+        XCTAssertTrue(vc.collectionView(vc.icons, pasteboardWriterForItemAt: IndexPath(item: 0, section: 0)) is NSURL)
+    }
+    func testSearchFindsSubfoldersAndWorksOnThem() {
+        vc.open(dir); wait { self.vc.items.count == 2 }
+        vc.filter.stringValue = "a.t"; vc.filterChanged(nil)
+        wait { !self.vc.searching }; XCTAssertEqual(vc.items.map(\.name), ["a.txt", "a.txt"]); picture("search")
+        let i = vc.items.firstIndex { $0.url.path == self.at("Downloads/a.txt").path }!
+        vc.table.selectRowIndexes([i], byExtendingSelection: false)
+        XCTAssertEqual(vc.text(of: vc.items[i], in: "where"), "Downloads")
+        answers = [0]; vc.deleteItems(nil); wait { !self.vc.busy && self.vc.items.count == 1 }
+        XCTAssertFalse(Operations.exists(at("Downloads/a.txt"))); XCTAssertEqual(text("Documents/Letters/a.txt"), "AAA")
+    }
+    func testRibbonCommands() {
+        select("notes.txt"); vc.copy(nil); vc.pasteShortcut(nil); wait { self.vc.items.contains { $0.name == "notes - Shortcut.txt" } }
+        openFolder("Downloads"); openFolder("Documents"); select("photo.jpg")
+        let m = vc.folderMenu(#selector(ExplorerViewController.moveToFolder(_:)))
+        let d = m.items.first { $0.title == "Downloads" }!; vc.moveToFolder(d); wait { Operations.exists(self.at("Downloads/photo.jpg")) }
+        settle(); let by = NSMenuItem(); by.representedObject = false; vc.sortBy(by); XCTAssertEqual(vc.items.first?.name, "Taxes")
+        vc.togglePreview(nil); vc.toggleTree(nil); vc.fitColumns(nil); settle(0.2); XCTAssertTrue(vc.tree.scroll.isHidden)
+    }
     func testFilterHiddenAndOutsideChanges() {
         vc.filter.stringValue = "rep"; vc.filterChanged(nil); XCTAssertEqual(vc.items.count, 2)
         vc.filter.stringValue = ""; vc.filterChanged(nil); vc.toggleHidden(nil); XCTAssertEqual(vc.items.count, 7)
@@ -131,7 +165,7 @@ final class WindowTests: TempCase {
         print("OPEN WITH", with.items.map(\.title)); XCTAssertTrue(with.items.contains { $0.title.contains("TextEdit") }); XCTAssertEqual(with.items.last?.title, "Other…")
         vc.table.deselectAll(nil); vc.menuNeedsUpdate(menu); XCTAssertNotNil(menu.item(withTitle: "New Folder"))
         for m in AppDelegate.menu().items.compactMap(\.submenu) where ["File", "Edit", "View", "Go"].contains(m.title) {
-            for i in m.items { if let a = i.action, i.title != "New Window", i.title != "Close Window" { XCTAssertNotNil(vc.table.tryToFind(a), i.title) } }
+            for i in m.items { if let a = i.action, i.title != "New Window", i.title != "New Tab", i.title != "Close Window" { XCTAssertNotNil(vc.table.tryToFind(a), i.title) } }
         }
     }
     func testManyFiles() {

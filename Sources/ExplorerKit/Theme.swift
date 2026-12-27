@@ -26,23 +26,28 @@ enum Theme {
     static let red = NSColor.pair(0xD1342F, 0xFF6B66)
     static let font = NSFont.systemFont(ofSize: 13)
 
-    static let folder = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
-        NSColor.pair(0xE8A723, 0xE8A723).setFill()
-        let tab = NSBezierPath()
-        tab.move(to: NSPoint(x: 1, y: 3)); tab.line(to: NSPoint(x: 1, y: 13.5)); tab.line(to: NSPoint(x: 6, y: 13.5))
-        tab.line(to: NSPoint(x: 7.2, y: 12)); tab.line(to: NSPoint(x: 15, y: 12)); tab.line(to: NSPoint(x: 15, y: 3)); tab.close(); tab.fill()
-        NSColor.pair(0xFFD86B, 0xFFD86B).setFill()
-        NSRect(x: 1, y: 2.5, width: 14, height: 8.3).fill()
-        return true
+    static let folder = folder(16)
+    static func folder(_ side: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            let grow = NSAffineTransform(); grow.scale(by: side / 16); grow.concat()
+            NSColor.pair(0xE8A723, 0xE8A723).setFill()
+            let tab = NSBezierPath()
+            tab.move(to: NSPoint(x: 1, y: 3)); tab.line(to: NSPoint(x: 1, y: 13.5)); tab.line(to: NSPoint(x: 6, y: 13.5))
+            tab.line(to: NSPoint(x: 7.2, y: 12)); tab.line(to: NSPoint(x: 15, y: 12)); tab.line(to: NSPoint(x: 15, y: 3)); tab.close(); tab.fill()
+            NSColor.pair(0xFFD86B, 0xFFD86B).setFill()
+            NSRect(x: 1, y: 2.5, width: 14, height: 8.3).fill()
+            return true
+        }
     }
 
-    static func symbol(_ name: String, _ size: CGFloat, _ color: NSColor) -> NSImage? {
+    static func symbol(_ name: String, _ size: CGFloat, _ color: NSColor, canvas: NSSize? = nil) -> NSImage? {
         let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
         guard let base = base else { return nil }
         // Drawn on demand, so that the colour follows light and dark mode.
-        let image = NSImage(size: base.size, flipped: false) { rect in
-            base.draw(in: rect)
+        // One canvas size for a row of buttons keeps their titles level.
+        let image = NSImage(size: canvas ?? base.size, flipped: false) { rect in
+            base.draw(in: NSRect(x: rect.midX - base.size.width / 2, y: rect.midY - base.size.height / 2, width: base.size.width, height: base.size.height))
             color.set()
             rect.fill(using: .sourceAtop)
             return true

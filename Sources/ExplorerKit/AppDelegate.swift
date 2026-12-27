@@ -13,17 +13,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
-    private func openWindow(_ folder: URL?) {
+    private func openWindow(_ folder: URL?, tabOf parent: NSWindow? = nil) {
         let vc = ExplorerViewController(folder: folder)
         let w = NSWindow(contentViewController: vc)
         w.title = "Simple Explorer"; w.isReleasedWhenClosed = false; w.delegate = self; w.isRestorable = false
-        w.contentMinSize = NSSize(width: 720, height: 340); w.tabbingMode = .disallowed
+        w.contentMinSize = NSSize(width: 720, height: 340); w.tabbingIdentifier = "explorer"
         w.setContentSize(NSSize(width: 1020, height: 660)); w.center()
         if windows.isEmpty { w.setFrameAutosaveName("main") }
-        else if let last = windows.last { w.setFrame(last.frame.offsetBy(dx: 24, dy: -24), display: false) }
-        windows.append(w); w.makeKeyAndOrderFront(nil)
+        else if parent == nil, let last = windows.last { w.setFrame(last.frame.offsetBy(dx: 24, dy: -24), display: false) }
+        windows.append(w); parent?.addTabbedWindow(w, ordered: .above); w.makeKeyAndOrderFront(nil)
     }
     @objc func newWindow(_ sender: Any?) { openWindow((NSApp.keyWindow?.contentViewController as? ExplorerViewController)?.folder) }
+
+    @objc func newTab(_ sender: Any?) {
+        guard let w = NSApp.keyWindow, let vc = w.contentViewController as? ExplorerViewController else { newWindow(sender); return }
+        openWindow(vc.folder, tabOf: w)
+    }
+    // The + button of the tab bar.
+    @objc func newWindowForTab(_ sender: Any?) { newTab(sender) }
 
     private func mayStop(_ list: [NSWindow]) -> Bool {
         guard list.contains(where: { ($0.contentViewController as? ExplorerViewController)?.busy == true }) else { return true }
@@ -55,7 +62,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("Quit Simple Explorer", #selector(NSApplication.terminate(_:)), "q", .command),
         ])
         add("File", [
-            ("New Window", #selector(newWindow(_:)), "n", .command), ("New Folder", #selector(VC.newFolder(_:)), "n", [.command, .shift]),
+            ("New Window", #selector(newWindow(_:)), "n", .command), ("New Tab", #selector(newTab(_:)), "t", .command), ("New Folder", #selector(VC.newFolder(_:)), "n", [.command, .shift]),
             ("New Text Document", #selector(VC.newTextFile(_:)), "", []), nil,
             ("Open", #selector(VC.openSelection(_:)), down, .command), ("Rename", #selector(VC.renameItem(_:)), "", []),
             ("Delete", #selector(VC.deleteItems(_:)), "\u{8}", .command), ("Properties", #selector(VC.properties(_:)), "i", .command), nil,
@@ -65,9 +72,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("Undo", #selector(VC.undo(_:)), "z", .command), nil,
             ("Cut", #selector(NSText.cut(_:)), "x", .command), ("Copy", #selector(NSText.copy(_:)), "c", .command),
             ("Paste", #selector(NSText.paste(_:)), "v", .command), ("Select All", #selector(NSText.selectAll(_:)), "a", .command), nil,
-            ("Filter This Folder", #selector(VC.findInFolder(_:)), "f", .command),
+            ("Search", #selector(VC.findInFolder(_:)), "f", .command),
         ])
-        add("View", [("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
+        add("View", [
+            ("Details", #selector(VC.details(_:)), "1", .command), ("Medium Icons", #selector(VC.mediumIcons(_:)), "2", .command), ("Large Icons", #selector(VC.largeIcons(_:)), "3", .command), nil,
+            ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]), nil,
+            ("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),
             ("Up One Folder", #selector(VC.goUp(_:)), up, .command), ("Home", #selector(VC.goHome(_:)), "h", [.command, .shift]), nil,
