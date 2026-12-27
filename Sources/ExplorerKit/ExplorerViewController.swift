@@ -242,7 +242,10 @@ public final class ExplorerViewController: NSViewController {
         bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[lead == nil ? 3 : 2])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 100); filterWidth.isActive = true
+        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 100); filterWidth.priority = .init(700); filterWidth.isActive = true
+        // In a narrow window the search field gives way before the address bar does.
+        let address = pathBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 80); address.priority = .init(720); address.isActive = true
+        filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true; filter.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         narrowButton.target = self; narrowButton.action = #selector(narrowMenu(_:)); narrowButton.refusesFirstResponder = true; narrowButton.setAccessibilityLabel("Search filters")
         narrowButton.widthAnchor.constraint(equalToConstant: 28).isActive = true; narrowButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         buttons.append((narrowButton, { [unowned self] in !self.isComputer }))

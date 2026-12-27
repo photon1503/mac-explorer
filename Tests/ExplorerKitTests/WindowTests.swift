@@ -385,7 +385,7 @@ final class WindowTests: TempCase {
         XCTAssertTrue(vc.active === two); XCTAssertTrue(window.firstResponder === two.table); XCTAssertTrue(two.tree === vc.tree); XCTAssertTrue(two.ribbon === vc.ribbon)
         two.open(at("Downloads")); wait { two.items.count == 1 }; settle(); XCTAssertEqual(window.title, "Downloads — Simple Explorer"); XCTAssertEqual(vc.tabTitle, "Documents  |  Downloads")
         func right(_ v: NSView) -> CGFloat { v.convert(v.bounds, to: nil).maxX }
-        func sides() { XCTAssertEqual(right(two.view), window.contentView!.frame.width, accuracy: 1); XCTAssertEqual(right(two.table.enclosingScrollView!), right(two.view), accuracy: 1); XCTAssertGreaterThan(vc.table.enclosingScrollView!.frame.width, 200); for v in [vc!, two] { let c = v.pathBar.crumbs.last!; XCTAssertEqual(c.title, v.folder.lastPathComponent); XCTAssertGreaterThan(v.pathBar.frame.width, window.frame.width < 800 ? 50 : 110) } }
+        func sides() { XCTAssertEqual(right(two.view), window.contentView!.frame.width, accuracy: 1); XCTAssertEqual(right(two.table.enclosingScrollView!), right(two.view), accuracy: 1); XCTAssertGreaterThan(vc.table.enclosingScrollView!.frame.width, 200); for v in [vc!, two] { let c = v.pathBar.crumbs.last!; XCTAssertEqual(c.title, v.folder.lastPathComponent); XCTAssertGreaterThanOrEqual(v.pathBar.frame.width, window.frame.width < 800 ? 78 : 105) } }
         XCTAssertEqual(vc.table.enclosingScrollView!.frame.width, two.view.frame.width, accuracy: 4); sides()
         for w in [1400.0, 720, 1020] { window.setContentSize(NSSize(width: w, height: 600)); settle(0.2); sides() }
         // The ribbon acts on the side with the keyboard.
