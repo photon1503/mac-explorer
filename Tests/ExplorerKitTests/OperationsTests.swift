@@ -180,8 +180,8 @@ final class OperationsTests: TempCase {
         var latin = TextFile.decode(Data([0xFC]))!; XCTAssertEqual(latin.text, "ü"); latin.text += "漢"; XCTAssertNil(latin.encode())
         // In one step, with permissions, tags and through a link.
         put("t.txt", "old"); chmod(at("t.txt").path, 0o700); setxattr(at("t.txt").path, "test.tag", "x", 1, 0, 0); try FileManager.default.createSymbolicLink(at: at("l"), withDestinationURL: at("t.txt"))
-        try TextFile.write(Data("new".utf8), to: at("l")); XCTAssertEqual(read("t.txt"), "new"); XCTAssertEqual(getxattr(at("t.txt").path, "test.tag", nil, 0, 0, 0), 1); XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: at("t.txt").path))[.posixPermissions] as? Int, 0o700)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: at("l").path), at("t.txt").path); chmod(at("t.txt").path, 0o400); XCTAssertThrowsError(try TextFile.write(Data(), to: at("t.txt"))); XCTAssertEqual(read("t.txt"), "new")
+        try TextFile.write(Data("new".utf8), to: at("l")); XCTAssertEqual(text("t.txt"), "new"); XCTAssertEqual(getxattr(at("t.txt").path, "test.tag", nil, 0, 0, 0), 1); XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: at("t.txt").path))[.posixPermissions] as? Int, 0o700)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: at("l").path), at("t.txt").path); chmod(at("t.txt").path, 0o400); XCTAssertThrowsError(try TextFile.write(Data(), to: at("t.txt"))); XCTAssertEqual(text("t.txt"), "new")
     }
     func testPagesOfALargeFile() throws {
         let lines = (0..<200_000).map { "line \($0) of a log that is long enough" }; try lines.joined(separator: "\n").write(to: at("log"), atomically: true, encoding: .utf8)

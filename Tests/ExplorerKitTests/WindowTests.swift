@@ -459,10 +459,10 @@ final class WindowTests: WindowCase {
         select("notes.txt"); vc.viewFile(nil); let w = try XCTUnwrap(FileWindow.all.first); XCTAssertEqual(w.mode, .text); XCTAssertFalse(w.text.isEditable); window = w.window; window.appearance = NSAppearance(named: .aqua); settle(0.3); picture("viewer")
         w.show(.bytes); settle(0.2); picture("hex"); XCTAssertTrue(w.pages.page()[0].text.contains("4c 69 6e 65"), w.pages.page()[0].text); w.show(.text)
         w.startEditing(nil); XCTAssertTrue(w.text.isEditable); w.text.insertText("Hello\n", replacementRange: NSRange(location: 0, length: 0)); settle(0.4); XCTAssertTrue(w.status.stringValue.hasPrefix("Line 2 of 61"), w.status.stringValue); picture("editor"); window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("editor-dark"); window = old
-        reply = [1]; w.window.performClose(nil); XCTAssertEqual(FileWindow.all.count, 1, "stayed"); w.saveFile(nil); XCTAssertTrue(read("Documents/notes.txt")?.hasPrefix("Hello\nLine 1") == true); XCTAssertFalse(w.isChanged)
+        reply = [1]; w.window.performClose(nil); XCTAssertEqual(FileWindow.all.count, 1, "stayed"); w.saveFile(nil); XCTAssertTrue(text("Documents/notes.txt")?.hasPrefix("Hello\nLine 1") == true); XCTAssertFalse(w.isChanged)
         // Another app was faster.
-        settle(1.1); put("Documents/notes.txt", "other"); w.text.insertText("x", replacementRange: NSRange(location: 0, length: 0)); reply = [0]; XCTAssertFalse(w.store()); XCTAssertEqual(read("Documents/notes.txt"), "other")
-        reply = [2]; w.window.performClose(nil); wait { FileWindow.all.isEmpty }; XCTAssertEqual(read("Documents/notes.txt"), "other")
+        settle(1.1); put("Documents/notes.txt", "other"); w.text.insertText("x", replacementRange: NSRange(location: 0, length: 0)); reply = [0]; XCTAssertFalse(w.store()); XCTAssertEqual(text("Documents/notes.txt"), "other")
+        reply = [2]; w.window.performClose(nil); wait { FileWindow.all.isEmpty }; XCTAssertEqual(text("Documents/notes.txt"), "other")
         // Bytes are not edited, and pictures are shown.
         try Data([1, 0, 255] + (0..<5000).map { UInt8(truncatingIfNeeded: $0) }).write(to: at("Documents/data.bin")); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "data.bin" } }; said = []; reply = [0]; select("data.bin"); vc.editFile(nil); XCTAssertEqual(said.count, 1); XCTAssertEqual(FileWindow.all.first?.mode, .bytes); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
         select("photo.jpg"); vc.viewFile(nil); XCTAssertEqual(FileWindow.all.first?.mode, .preview); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
