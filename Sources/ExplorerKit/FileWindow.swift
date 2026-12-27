@@ -108,7 +108,7 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     private func load() {
         guard file == nil else { return }
         guard let d = try? Data(contentsOf: url), let f = TextFile.decode(d) else { modes.setEnabled(false, forSegment: Mode.text.rawValue); edit.isEnabled = false; if mode == .text { DispatchQueue.main.async { self.show(.bytes) } }; return }
-        file = f; text.string = f.text; countLines()
+        file = f; text.string = f.text; text.setSelectedRange(NSRange(location: 0, length: 0)); text.scrollToBeginningOfDocument(nil); countLines()
     }
     func focus() { window.makeFirstResponder(!pages.isHidden ? pages : !scroll.isHidden ? text : nil) }
     @objc private func wrapPicked(_ sender: Any?) { UserDefaults.standard.set(wrap.state == .on, forKey: "viewerWrap"); applyWrap() }

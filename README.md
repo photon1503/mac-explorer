@@ -21,6 +21,14 @@ Two folders side by side:
 
 ![This Mac](docs/this-mac.png)
 
+A folder on a server, over SSH:
+
+![A folder on a server](docs/server.png)
+
+What fills the disk:
+
+![Map of the disk](docs/disk-map.png)
+
 ## Features
 
 - Tabs in the title bar, as in Windows 11, with the path of the folder
@@ -38,7 +46,11 @@ Two folders side by side:
 - Two folders side by side, each with its own address bar
 - Rename several files at once: numbers, find and replace, or dates, with a preview of the new names
 - Search in the open folder and everything below it, also by kind, date and size
-- Folder sizes: what takes the space, largest first
+- Folder sizes: what takes the space, as a list and as a map, and the largest files
+- Servers over SSH (SFTP): browse, copy, rename, delete and edit there as on your own disk
+- View any file as text or bytes, however large, and edit text files
+- Compare two folders: marks what is new or different on each side
+- F1 to F12 do what you choose
 - Properties of one item or of everything selected together
 - Open in Terminal
 - Network shares: finds the servers in your network, connects by address (`smb://server/share` or `\\server\share`)
@@ -66,6 +78,17 @@ On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit
 
 This is needed once: updates that the app installs itself are not blocked. macOS may ask again for access to
 your folders after an update. A copy that you build yourself opens directly, but does not update itself.
+
+## Servers over SSH
+
+Press ⌘K and type `sftp://name@server`, or `name@server:/folder` as for `scp`. Hosts from your `~/.ssh/config` are in the list,
+and your keys, SSH agent and known hosts work as in Terminal, because the app uses the `ssh` of macOS. It asks before it trusts a new
+server, and keeps a password only if you tick the box for it, in your keychain.
+
+- Copying goes on by itself after a lost connection. A cancelled or failed upload leaves the old file as it was.
+- A file that you open from a server is sent back each time you save it. If someone changed it there meanwhile, the app asks first.
+- Servers have no Trash: there the app asks before it deletes for good.
+- The server must offer SFTP, as almost all SSH servers do. Old devices with `scp` alone do not work.
 
 ## Building
 
@@ -115,10 +138,8 @@ in your local network. Without that permission no servers appear.
 | ⌃F1 | Show or hide the ribbon |
 | Backspace | Up one folder |
 | ⌘Backspace | Move to Trash |
-| F2 | Rename one item, or all that are selected |
 | ⇧⌘D | Two folders side by side |
-| F6 | Go to the other side |
-| F5 | Refresh |
+| ⌘R | Refresh |
 | ⌘F | Search |
 | ⌘L | Type a path |
 | ⌥← / ⌥→ | Back, forward |
@@ -129,6 +150,13 @@ in your local network. Without that permission no servers appear.
 | ⌘W / ⌃⇥ / ⌃⇧⇥ | Close tab, next tab, previous tab |
 | Hold ⌘Q, or press it twice | Quit |
 | ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
+
+The function keys can be changed under Simple Explorer > Function Keys…, one by one or all at once to those of Windows Explorer or of the
+old Commanders (F5 copies and F6 moves to the other side). On most Mac keyboards, hold fn to use them.
+
+| F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 |
+|---|---|---|---|---|---|---|---|---|---|
+| Help | Rename | View | Edit | Refresh | Other side | New folder | Delete | Two folders | Properties |
 
 Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
 

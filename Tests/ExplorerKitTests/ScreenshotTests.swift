@@ -25,7 +25,7 @@ final class ScreenshotTests: XCTestCase {
         let d = UserDefaults(suiteName: "explorer-shots")!; d.removePersistentDomain(forName: "explorer-shots")
         Updater.version = NSDictionary(contentsOfFile: "Resources/Info.plist")?["CFBundleShortVersionString"] as? String ?? ""
         let vc = ExplorerViewController(folder: Files.child(home, "Documents"), defaults: d)
-        let tabs = TabsController(vc), w = TabsController.window(tabs)
+        let tabs = TabsController(vc); var w = TabsController.window(tabs)
         tabs.make = { ExplorerViewController(folder: $0, defaults: d) }; tabs.open(Files.child(home, "Pictures")); tabs.select(vc)
         w.setContentSize(NSSize(width: 1016, height: 596)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         func settle(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
@@ -43,6 +43,18 @@ final class ScreenshotTests: XCTestCase {
         try shoot("details-light", .aqua); try shoot("details-dark", .darkAqua)
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)
         vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua)
+        // A server, by the name it has in the SSH settings.
+        for (p, n) in [("css/style.css", 14_200), ("images/logo.svg", 8_100), ("scripts/app.js", 48_000), ("index.html", 5_300), ("about.html", 3_900), ("robots.txt", 120), ("backup.tar.gz", 84_000_000)] { try put("../website/" + p, n, days: Double(n % 60)) }
+        let ssh = try TestServer(URL(fileURLWithPath: "/tmp/s\(UUID().uuidString.prefix(6))")); defer { Remote.disconnectAll(); ssh.stop(); try? fm.removeItem(at: ssh.dir) }
+        try "Host nas\n HostName 127.0.0.1\n Port \(ssh.port)\n User \(NSUserName())\n IdentityFile \(ssh.dir.path)/plain\n IdentitiesOnly yes\n IdentityAgent none\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n LogLevel ERROR\n".write(toFile: ssh.dir.path + "/client", atomically: true, encoding: .utf8)
+        Connection.options = ["-F", ssh.dir.path + "/client"]; Connection.Keys.isOn = false
+        vc.ribbon.tabs[0].performClick(nil); vc.open(Remote.url(Server(key: "nas")!, "/tmp/website")); let late = Date().addingTimeInterval(20); while vc.items.count < 7, Date() < late { settle(0.1) }; XCTAssertEqual(vc.items.count, 7)
+        vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(1); try shoot("server", .aqua)
+        // The map of the disk, and the editor.
+        let whole = w; for (n, s) in [("Movies/Summer.mov", 64), ("Movies/Garden.mp4", 22), ("Music/Album/One.mp3", 9), ("Music/Album/Two.mp3", 7), ("Music/Live.wav", 15), ("Downloads/Installer.dmg", 38), ("Downloads/Photos.zip", 26), ("Documents/Projects/House.pdf", 12), ("Documents/Projects/Plan.pptx", 8), ("Pictures/Panorama.tif", 18), ("Pictures/Raw.dng", 21)] { try Data(repeating: 1, count: s << 20).write(to: Files.child(home, n)) }
+        let f = FolderSizes.show(home) { _ in }; settle(2); w = f.window; try shoot("disk-map", .aqua); w.close()
+        try "[Server]\nname = Website\nport = 8080\n\n[Pages]\nstart = index.html\nlanguage = en\n\n# Keep the last ten copies\n[Backup]\ntime = 02:30\nkeep = 10\n".write(to: Files.child(home, "Documents/settings.ini"), atomically: true, encoding: .utf8)
+        let u = Files.child(home, "Documents/settings.ini"), e = try XCTUnwrap(FileWindow.show(try Files.item(u), u, edit: true)); e.window.setContentSize(NSSize(width: 640, height: 340)); w = e.window; try shoot("editor", .aqua); w.close(); w = whole
         vc.open(Files.child(home, "Pictures")); settle(1)
         vc.ribbon.tabs[2].performClick(nil); vc.togglePreview(nil); vc.largeIcons(nil); settle(1)
         vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(3)

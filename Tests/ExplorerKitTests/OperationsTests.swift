@@ -202,6 +202,7 @@ final class OperationsTests: TempCase {
     }
     func testScanIsFast() throws {
         let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SCAN"] ?? "/System/Library"); var t = Date(); let s = DiskScan(dir); s.run(); let fast = Date().timeIntervalSince(t)
+        t = Date(); DiskScan(dir).run(); print("REAL scan again", Date().timeIntervalSince(t))
         t = Date(); let sum = Sizes.of(dir.path); print("REAL scan of \(dir.path): \(s.top.sum.files) files in \(fast) s; one by one \(sum.files) in \(Date().timeIntervalSince(t)) s")
         XCTAssertGreaterThan(s.top.sum.files, 1000)
     }

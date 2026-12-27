@@ -28,11 +28,12 @@ enum About {
         let facts = NSStackView(views: [label("Simple Explorer", 20, bold: true), label("Release " + (Updater.version.isEmpty ? "–" : Updater.version)), label("© 2026 Gerald Hitz", 12, Theme.dim), links])
         facts.orientation = .vertical; facts.alignment = .leading; facts.spacing = 3; facts.setCustomSpacing(8, after: facts.views[2])
         let top = NSStackView(views: [icon, facts]); top.spacing = 16
-        let lists = NSStackView(views: keys.map { list in
-            let g = NSGridView(views: list.map { [label($0.0, 12, Theme.dim), label($0.1, 12)] }); g.rowSpacing = 5; g.columnSpacing = 12
-            return g
+        // One grid, so that no list gets stretched to the height of another.
+        let columns = keys, lists = NSGridView(views: (0..<(columns.map(\.count).max() ?? 0)).map { row in
+            columns.flatMap { list -> [NSView] in row < list.count ? [label(list[row].0, 12, Theme.dim), label(list[row].1, 12)] : [NSGridCell.emptyContentView, NSGridCell.emptyContentView] }
         })
-        lists.alignment = .top; lists.spacing = 32
+        lists.rowSpacing = 5; lists.columnSpacing = 12
+        for i in 1..<columns.count { lists.column(at: i * 2).leadingPadding = 20 }
         let notice = label("Not affiliated with or endorsed by Microsoft.\nMicrosoft and Windows are trademarks of the Microsoft group of companies.", 11, Theme.dim)
         let all = NSStackView(views: [top, label("Keyboard shortcuts", 14, NSColor.pair(0x1E3287, 0x8FB8FF)), lists, notice])
         all.setCustomSpacing(20, after: lists)
@@ -41,6 +42,7 @@ enum About {
         let back = FillView(Theme.window); back.addSubview(all)
         NSLayoutConstraint.activate([all.topAnchor.constraint(equalTo: back.topAnchor), all.leadingAnchor.constraint(equalTo: back.leadingAnchor),
                                      all.trailingAnchor.constraint(equalTo: back.trailingAnchor), all.bottomAnchor.constraint(equalTo: back.bottomAnchor)])
+        back.layoutSubtreeIfNeeded()
         // A panel, so that the Explorer window stays the one that menus act on, and Esc closes it.
         let w = NSPanel(contentRect: NSRect(origin: .zero, size: all.fittingSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         w.title = "About Simple Explorer"; w.contentView = back; w.isReleasedWhenClosed = false; w.hidesOnDeactivate = false

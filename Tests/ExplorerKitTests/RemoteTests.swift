@@ -162,7 +162,7 @@ final class RemoteTests: RemoteCase {
         vc.defaults.removeObject(forKey: "servers"); vc.askAddress = { [unowned self] _ in "sftp://\(self.ssh.server.key)\(self.at("Documents").path)" }
         vc.connectToServer(nil); wait("connect") { self.vc.isRemote && self.vc.items.count == 6 }; XCTAssertEqual(asked, [])
         XCTAssertEqual(vc.folder.path, far("Documents").path); XCTAssertEqual(vc.pathBar.crumbs.last?.title, "Documents"); XCTAssertEqual(vc.defaults.stringArray(forKey: "servers")?.count, 1)
-        wait("tree") { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.far("Documents").path }; picture("sftp")
+        wait("tree") { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.far("Documents").path }; picture("sftp"); vc.open(Remote.url(ssh.server)); wait { self.vc.items.contains { $0.name == "Users" } }; settle(1); picture("sftp-top"); vc.open(far("Documents")); wait { self.vc.items.count == 6 }
         // Copy here, paste on the Mac, and the other way.
         select("notes.txt"); vc.copy(nil); XCTAssertTrue(NSPasteboard.general.string(forType: .string)?.hasPrefix("sftp://") == true); openFolder("Downloads"); vc.paste(nil); wait("paste") { self.vc.items.contains { $0.name == "notes.txt" } }
         select("a.txt"); vc.copy(nil); vc.open(far("Documents")); wait { self.vc.items.count == 6 }; vc.paste(nil); wait("paste there") { self.vc.items.contains { $0.name == "a.txt" } }; XCTAssertEqual(try String(contentsOf: at("Documents/a.txt"), encoding: .utf8), "BBB")

@@ -115,6 +115,8 @@ jobs:
           say 'key code 97'; names other-side 'demo*'
           say 'keystroke "d" using {command down, shift down}'; names one-folder 'demo*'
           say 'keystroke "a" using command down'; say 'key code 120'; sleep 1; screencapture -x app/real-rename.png; say 'key code 53'; names rename-cancelled 'demo*'
+          say 'key code 125'; say 'key code 125'; say 'key code 99'; names view 'hello.txt*'; say 'key code 53'; names view-closed 'demo*'
+          say 'key code 118'; names edit 'hello.txt*'; say 'keystroke "typed by hand"'; say 'keystroke "s" using command down'; names saved 'hello.txt*'; grep -q "typed by hand" /tmp/demo/hello.txt; say 'key code 53'; names edit-closed 'demo*'
           say 'keystroke "w" using command down'; names close-tab 'Letters*'
       - name: Tabs come back, and the shortcut works in other apps
         run: |
@@ -137,6 +139,17 @@ jobs:
           front=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'); echo "REAL frontmost: $front"; [ "$front" = SimpleExplorer ]
           item='menu item "Start at Login" of menu 1 of menu bar item 2 of menu bar 1'
           say "click $item" || true; sleep 2; echo "REAL login item: $(say "get value of attribute \"AXMenuItemMarkChar\" of $item" || true)"; screencapture -x app/real-login.png
+      - name: A server with questions
+        run: |
+          say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
+          shot() { sleep 2; screencapture -x "app/real-$1.png"; }
+          mkdir -p /tmp/sshd ~/.ssh /tmp/website/css; chmod 700 ~/.ssh; for i in $(seq 40); do echo "page $i" > /tmp/website/page$i.html; done
+          ssh-keygen -q -t ed25519 -N "" -f /tmp/sshd/host; ssh-keygen -q -t ed25519 -N "open sesame" -f /tmp/sshd/id
+          printf 'Port 2299\nListenAddress 127.0.0.1\nHostKey /tmp/sshd/host\nAuthorizedKeysFile /tmp/sshd/id.pub\nPidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nSubsystem sftp internal-sftp\n' > /tmp/sshd/config
+          /usr/sbin/sshd -f /tmp/sshd/config; printf 'Host web\n HostName 127.0.0.1\n Port 2299\n IdentityFile /tmp/sshd/id\n IdentitiesOnly yes\n IdentityAgent none\n' >> ~/.ssh/config
+          say 'keystroke "k" using command down'; shot server-address; say 'keystroke "sftp://web/tmp/website"'; say 'key code 36'; shot server-unknown
+          say 'key code 36'; shot server-passphrase; say 'keystroke "open sesame"'; say 'key code 36'; shot server-open
+          echo "REAL server: $(say 'get name of every window')"; [[ "$(say 'get name of every window')" == website* ]]
       - name: A real large copy
         run: |
           say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }

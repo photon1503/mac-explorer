@@ -165,7 +165,7 @@ public final class ExplorerViewController: NSViewController {
                 .large(B(title: "Move to", symbol: "folder.badge.gearshape", color: gold, tip: "Move to another folder", action: #selector(moveTo(_:)), menu: true, on: free)),
                 .large(B(title: "Copy to", symbol: "folder.badge.person.crop", color: gold, tip: "Copy to another folder", action: #selector(copyTo(_:)), menu: true, on: free)),
                 .large(B(title: "Delete", symbol: "xmark", color: Theme.red, tip: "Move to Trash (⌘⌫)", action: #selector(deleteItems(_:)), on: free)),
-                .large(B(title: "Rename", symbol: "character.cursor.ibeam", color: blue, tip: "Rename (F2)", action: #selector(renameItem(_:)), on: free)),
+                .large(B(title: "Rename", symbol: "character.cursor.ibeam", color: blue, tip: "Rename", action: #selector(renameItem(_:)), on: free)),
                 .large(B(title: "Undo", symbol: "arrow.uturn.backward", color: blue, tip: "Undo the last move or rename (⌘Z)", action: #selector(undo(_:)), on: { [unowned self] in !Self.undoLog.isEmpty && !self.active.busy })),
             ]),
             .init(title: "New", parts: [
@@ -177,8 +177,7 @@ public final class ExplorerViewController: NSViewController {
                 .large(B(title: "Properties", symbol: "info.circle", color: dim, tip: "Properties (⌘I)", action: #selector(properties(_:)))),
                 .small([B(title: "Open", symbol: "arrow.up.forward.square", color: blue, tip: "Open (Return)", action: #selector(openSelection(_:)), on: some),
                         B(title: "Open with", symbol: "app.badge", color: blue, tip: "Choose an app", action: #selector(openWithMenu(_:)), menu: true, on: some),
-                        B(title: "View", symbol: "doc.text.magnifyingglass", color: blue, tip: "Look into the file", action: #selector(viewFile(_:)), on: file)]),
-                .large(B(title: "Edit", symbol: "square.and.pencil", color: blue, tip: "Edit a text file", action: #selector(editFile(_:)), on: file)),
+                        B(title: "Edit", symbol: "square.and.pencil", color: blue, tip: "Edit a text file", action: #selector(editFile(_:)), on: file)]),
             ]),
             .init(title: "Select", parts: [
                 .small([B(title: "Select all", symbol: "checklist", color: blue, tip: "Select all (⌘A)", action: #selector(selectAllItems(_:))),
@@ -216,7 +215,7 @@ public final class ExplorerViewController: NSViewController {
             .init(title: "Current view", parts: [
                 .large(B(title: "Sort by", symbol: "arrow.up.arrow.down", color: blue, tip: "Sort by", action: #selector(sortMenu(_:)), menu: true)),
                 .small([B(title: "Fit columns", symbol: "arrow.left.and.right", color: dim, tip: "Make all columns fit their contents", action: #selector(fitColumns(_:)), on: { [unowned self] in self.active.layout == .details }),
-                        B(title: "Refresh", symbol: "arrow.clockwise", color: dim, tip: "Refresh (F5)", action: #selector(refresh(_:)))]),
+                        B(title: "Refresh", symbol: "arrow.clockwise", color: dim, tip: "Refresh (⌘R)", action: #selector(refresh(_:)))]),
             ]),
             .init(title: "Disk", parts: [
                 .large(B(title: "Folder sizes", symbol: "chart.bar.xaxis", color: blue, tip: "What takes the space in this folder, largest first", action: #selector(folderSizes(_:)))),

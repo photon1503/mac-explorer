@@ -12,6 +12,7 @@ enum FileKind: Int, CaseIterable {
         let e = (name as NSString).pathExtension.lowercased()
         if let k = known[e] { return k }
         var k = FileKind.other
+        if e == "bin" { known[e] = k; return k } // to macOS an archive of the nineties
         if ["dmg", "iso", "zip", "gz", "xz", "7z", "rar", "tar", "tgz", "bz2", "pkg", "sparseimage"].contains(e) { k = .archives }
         else if ["fit", "fits", "xisf", "ser"].contains(e) { k = .pictures }
         else if ["dylib", "so", "a", "o", "jar", "dll", "exe", "class", "pyc"].contains(e) { k = .programs }

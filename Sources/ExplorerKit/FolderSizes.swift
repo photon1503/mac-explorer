@@ -28,7 +28,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private init(_ url: URL, _ onShow: @escaping (URL) -> Void) {
         folder = url; self.onShow = onShow; scan = DiskScan(url)
         super.init()
-        for (id, title, width) in [("name", "Name", 380.0), ("bar", "Share", 200), ("size", "Size on disk", 100), ("files", "Files", 80)] {
+        for (id, title, width) in [("name", "Name", 380.0), ("place", "Folder", 240), ("bar", "Share", 200), ("size", "Size on disk", 100), ("files", "Files", 80)] {
             let c = NSTableColumn(identifier: .init(id)); c.title = title; c.width = width; c.minWidth = 50
             if id == "size" || id == "files" { c.headerCell.alignment = .right }
             table.addTableColumn(c)
@@ -105,7 +105,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         path.stringValue = Remote.text(folder); window.title = "Folder Sizes — " + (folder.path == "/" ? FileManager.default.displayName(atPath: "/") : Files.title(folder))
         up.isEnabled = parent != nil
         guard let f = scan.look({ scan.folder(real) }) else { table.reloadData(); return }
-        let marked = picked?.name ?? wanted, files = mode.selectedSegment == 1
+        let old = picked, marked = old?.name ?? wanted, files = mode.selectedSegment == 1
         (rows, total) = scan.look {
             if files { return (DiskScan.largest(f).map { Row(name: $0.file.name, isFolder: false, sum: Sizes.Sum(bytes: $0.file.bytes, disk: $0.file.disk, files: 1), folder: $0.folder) }, f.sum) }
             var r = f.folders.map { Row(name: $0.name, isFolder: true, sum: $0.sum, folder: f) } + f.files.map { Row(name: $0.name, isFolder: false, sum: Sizes.Sum(bytes: $0.bytes, disk: $0.disk, files: 1), folder: f) }
@@ -113,9 +113,9 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             if f.small.files > 0 { r.append(Row(name: "\(f.small.files.formatted()) small files", isFolder: false, sum: f.small, folder: f, isSmall: true)) }
             return (r, f.sum)
         }
-        table.tableColumn(withIdentifier: .init("files"))?.isHidden = files
+        table.tableColumn(withIdentifier: .init("files"))?.isHidden = files; table.tableColumn(withIdentifier: .init("place"))?.isHidden = !files
         table.reloadData(); map.show(scan, f)
-        if let i = rows.firstIndex(where: { $0.name == marked }) { table.selectRowIndexes([i], byExtendingSelection: false); if wanted != nil, !isCounting { table.scrollRowToVisible(i); wanted = nil } }
+        if let i = rows.firstIndex(where: { $0.name == marked && (old == nil || $0.folder === old!.folder) }) { table.selectRowIndexes([i], byExtendingSelection: false); if wanted != nil, !isCounting { table.scrollRowToVisible(i); wanted = nil } }
         say(nil)
     }
     private func say(_ t: TreeMap.Tile?) {
@@ -135,7 +135,8 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             if t.file != nil, t.folder !== f { name = t.folder.name; at = t.folder.parent }
             while let a = at, a !== f { below = a; at = a.parent; name = below.name }
         }
-        if let i = rows.firstIndex(where: { $0.name == name }) { table.selectRowIndexes([i], byExtendingSelection: false); table.scrollRowToVisible(i) }
+        // Many files may have the same name.
+        if let i = rows.firstIndex(where: { $0.name == name && (mode.selectedSegment == 0 || $0.folder === t.folder) }) { table.selectRowIndexes([i], byExtendingSelection: false); table.scrollRowToVisible(i) }
         window.makeFirstResponder(table)
     }
 
@@ -184,9 +185,14 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             let c = NSTableCellView(), t = NSTextField(labelWithString: "")
             c.identifier = id; c.textField = t; t.font = Theme.font; t.textColor = Theme.dim; t.alignment = .right
             t.translatesAutoresizingMaskIntoConstraints = false; c.addSubview(t)
-            NSLayoutConstraint.activate([t.leadingAnchor.constraint(equalTo: c.leadingAnchor), t.trailingAnchor.constraint(equalTo: c.trailingAnchor), t.centerYAnchor.constraint(equalTo: c.centerYAnchor)])
+            NSLayoutConstraint.activate([t.leadingAnchor.constraint(equalTo: c.leadingAnchor), t.trailingAnchor.constraint(equalTo: c.trailingAnchor, constant: id.rawValue == "place" ? -8 : 0), t.centerYAnchor.constraint(equalTo: c.centerYAnchor)])
             return c
         }()
+        if id.rawValue == "place" {
+            // From the open folder on.
+            let base = scan.url(scan.folder(real) ?? scan.top).path, p = scan.url(r.folder).path
+            c.textField?.alignment = .left; c.textField?.lineBreakMode = .byTruncatingHead; c.textField?.stringValue = p == base ? "" : String(p.dropFirst(base == "/" ? 1 : base.count + 1)); c.toolTip = p; return c
+        }
         c.textField?.stringValue = id.rawValue == "size" ? r.sum.map { ExplorerViewController.size($0.disk) } ?? "…" : r.isFolder ? r.sum.map { $0.files.formatted() } ?? "" : ""
         return c
     }
