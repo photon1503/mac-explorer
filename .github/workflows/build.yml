@@ -126,6 +126,8 @@ jobs:
           http.server.HTTPServer(("127.0.0.1", 8123), H).serve_forever()
           PY
           python3 /tmp/server.py "$v" >/tmp/server.log 2>&1 &
+          for i in $(seq 60); do curl -sI -o /dev/null http://127.0.0.1:8123/releases/latest && break; sleep 1; done
+          curl -sI http://127.0.0.1:8123/releases/latest | grep "/tag/v$v"
           ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
           old="/tmp/old/Simple Explorer.app"; info="$old/Contents/Info.plist"; version() { plutil -extract CFBundleShortVersionString raw "$info"; }
           plutil -replace CFBundleShortVersionString -string 0.9 "$info"; plutil -replace UpdateSource -string http://127.0.0.1:8123/releases "$info"
@@ -133,7 +135,8 @@ jobs:
           plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$info"; codesign --force --sign - "$old"
 
           openssl dgst -sha256 -sign /tmp/bad.pem -out /tmp/site/SimpleExplorer.zip.sig /tmp/site/SimpleExplorer.zip
-          open -n "$old" --args --install-update; sleep 10; screencapture -x app/refused.png
+          open -n "$old" --args --install-update
+          for i in $(seq 30); do sleep 1; grep -q "zip.sig" /tmp/server.log && break; done; sleep 5; screencapture -x app/refused.png
           echo "UPDATED wrong signature: still $(version)"; [ "$(version)" = 0.9 ]; grep -q "zip.sig" /tmp/server.log
           pkill -9 -x SimpleExplorer; sleep 1
 
