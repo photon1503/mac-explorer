@@ -402,7 +402,7 @@ struct Copied {
 
 /// One server: up to six sessions over one SSH connection, so that looking around stays quick while files are copied.
 final class Connection {
-    struct Cancelled: LocalizedError { var errorDescription: String? { "Not connected. Press F5 to try again." } }
+    struct Cancelled: LocalizedError { var errorDescription: String? { "Not connected. Press ⌘R to try again." } }
     let server: Server
     private(set) var wasOpen = false
     private let state = NSCondition(), opening = NSLock()

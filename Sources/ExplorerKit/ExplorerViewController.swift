@@ -533,7 +533,7 @@ public final class ExplorerViewController: NSViewController {
     /// Reads the folder in the background; `select` names what to select once it is there.
     private func load(select: [String]?, keep: Bool) {
         loadId += 1
-        let id = loadId, dir = folder
+        let id = loadId, dir = folder; isLoading = !keep
         if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
         showPlaceholder()
         showTitle()
@@ -543,6 +543,7 @@ public final class ExplorerViewController: NSViewController {
             let result = Result { try Files.list(dir) }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, id == self.loadId else { return }
+                self.isLoading = false
                 if self.renaming != nil { self.reloadSoon(); return }
                 switch result {
                 case .success(let list): self.all = list; self.failedToRead = false; self.message.stringValue = ""
@@ -590,7 +591,7 @@ public final class ExplorerViewController: NSViewController {
         message.isHidden = !items.isEmpty
         update()
     }
-    private var failedToRead = false, glance: Timer?, refused: Set<String> = []
+    private var failedToRead = false, isLoading = false, glance: Timer?, refused: Set<String> = []
     private static let empty = "This folder is empty."
 
     static func explain(_ error: Error) -> String {
@@ -673,12 +674,14 @@ public final class ExplorerViewController: NSViewController {
     }
     func reloadSoon() {
         // A server that did not answer is asked again only by hand: each time it may ask for the password.
-        guard reloadTimer == nil, !(isRemote && failedToRead) else { return }
+        // While that question is open, its window coming and going must not lead to the next one.
+        let waits = { [unowned self] in self.isRemote && (self.failedToRead || self.isLoading) }
+        guard reloadTimer == nil, !waits() else { return }
         reloadTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
             guard let self = self else { return }
             self.reloadTimer = nil
             // Renaming would lose what was typed, and work reloads when it ends.
-            if self.renaming == nil && !self.busy { self.load(select: nil, keep: true) }
+            if self.renaming == nil && !self.busy && !waits() { self.load(select: nil, keep: true) }
         }
     }
 
@@ -719,6 +722,7 @@ public final class ExplorerViewController: NSViewController {
         }
         if searching { text += "     Searching…" }
         if let w = Transfers.shared.words { text += "     " + w }
+        if isLoading, let s = Remote.split(folder)?.server { text = Remote.isOpen(folder) ? "Reading…" : "Connecting to \(s.host)…" }
         status.stringValue = note ?? text
     }
     static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }

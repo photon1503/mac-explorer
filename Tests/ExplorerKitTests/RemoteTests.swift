@@ -238,7 +238,10 @@ final class RemoteTests: RemoteCase {
         wait("preview") { (self.vc.preview.previewItem as? NSURL)?.lastPathComponent == "notes.txt" }; vc.togglePreview(nil)
     }
     func testNoSecondQuestionAfterGivingUp() {
-        replies = [nil, nil, nil, nil]; vc.open(far("Documents")); wait { self.prompts.count == 1 }; settle(0.5)
+        replies = [nil, nil, nil, nil]
+        // The window becomes active again when the question closes.
+        let ask = Connection.ask, w = window!; Connection.ask = { a, b, c in let r = ask(a, b, c); DispatchQueue.main.sync { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: w) }; return r }
+        vc.open(far("Documents")); wait { self.prompts.count == 1 }; settle(0.5)
         for _ in 0..<3 { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window); settle(0.5) }; XCTAssertEqual(prompts.count, 1); XCTAssertEqual(vc.items.count, 0)
         replies = []; vc.refresh(nil); wait { self.vc.items.count == 6 }
     }
