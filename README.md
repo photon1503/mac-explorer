@@ -24,18 +24,10 @@ Large icons with the preview pane:
 - Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop
 - Undo for moves and renames; deleted and replaced files go to the Trash
 
-## Building
+## Download
 
-With Xcode or Apple's Command Line Tools (`xcode-select --install`):
-
-```bash
-./build.sh
-```
-
-This makes `build/Simple Explorer.app`. Move it to Applications.
-
-GitHub Actions also builds the app and runs the tests on every push. The app is attached to each
-run as `SimpleExplorer`; downloading it needs a GitHub account.
+Get [SimpleExplorer.zip](https://github.com/photon1503/mac-explorer/releases/latest/download/SimpleExplorer.zip),
+unzip it and move Simple Explorer to Applications. It runs on Apple and Intel Macs.
 
 ### "Simple Explorer" not opened
 
@@ -49,6 +41,18 @@ blocks it the first time. To open it anyway:
 On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit > **Dennoch öffnen**.
 
 This is needed once per download. A copy that you build yourself opens directly.
+
+## Building
+
+With Xcode or Apple's Command Line Tools (`xcode-select --install`):
+
+```bash
+./build.sh
+```
+
+This makes `build/Simple Explorer.app`. Move it to Applications.
+
+GitHub Actions also builds the app and runs the tests on every push.
 
 ## Access to files
 
