@@ -7,7 +7,8 @@ struct OperationError: LocalizedError {
 }
 
 /// Everything that changes files. Nothing here overwrites or erases an existing
-/// item: replaced ones go to the Trash first. Safe to call off the main thread.
+/// item without being told to: replaced ones go to the Trash, or on disks without
+/// one are deleted after the new one is complete. Safe to call off the main thread.
 enum Operations {
     enum Clash { case keepBoth, replace, skip, cancel }
 
@@ -38,7 +39,7 @@ enum Operations {
     /// Whether `url` is `folder` or lies somewhere below it, with links resolved.
     static func isInside(_ url: URL, _ folder: URL) -> Bool {
         guard isRealFolder(folder) else { return false }
-        var at = url.resolvingSymlinksInPath()
+        var at = Files.real(url)
         while true {
             if same(at, folder) { return true }
             if at.path == "/" || at.path.isEmpty { return false }
@@ -58,6 +59,12 @@ enum Operations {
 
     static func trash(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
 
+    /// Network shares often have no Trash.
+    static func hasNoTrash(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NSCocoaErrorDomain && e.code == NSFeatureUnsupportedError
+    }
+
     static func transfer(_ sources: [URL], to dest: URL, move: Bool,
                          trash: (URL) throws -> Void = Operations.trash,
                          progress: (Int, String) -> Void = { _, _ in },
@@ -65,7 +72,7 @@ enum Operations {
         var out = Outcome(), rule: Clash?
         do {
             for (i, src) in sources.enumerated() {
-                var name = src.lastPathComponent
+                var name = src.lastPathComponent, aside: URL?
                 progress(i + 1, name)
                 guard exists(src) else { throw OperationError("“\(name)” does not exist any more.") }
                 let folder = isRealFolder(src)
@@ -86,19 +93,30 @@ enum Operations {
                         switch choice! {
                         case .cancel: return out
                         case .skip: continue
-                        case .replace: try trash(target)
+                        case .replace:
+                            do { try trash(target) } catch where hasNoTrash(error) {
+                                let old = Files.child(dest, freeName("\(name) (replaced)", in: dest, isFolder: true))
+                                try FileManager.default.moveItem(at: target, to: old); aside = old
+                            }
                         case .keepBoth: name = freeName(name, in: dest, isFolder: folder)
                         }
                     }
                 }
                 let final = Files.child(dest, name)
                 // Both of these fail when the target exists.
-                if move {
-                    try FileManager.default.moveItem(at: src, to: final)
-                    out.moves.append((src, final))
-                } else {
-                    try FileManager.default.copyItem(at: src, to: final)
+                do {
+                    if move {
+                        try FileManager.default.moveItem(at: src, to: final)
+                        out.moves.append((src, final))
+                    } else {
+                        try FileManager.default.copyItem(at: src, to: final)
+                    }
+                } catch {
+                    // The old one comes back, unless an unfinished copy is in its place; then both stay.
+                    if let old = aside, !exists(final) { try? FileManager.default.moveItem(at: old, to: final) }
+                    throw error
                 }
+                if let old = aside { try FileManager.default.removeItem(at: old) }
                 out.created.append(final)
             }
         } catch { out.error = error }

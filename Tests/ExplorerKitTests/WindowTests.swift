@@ -1,3 +1,4 @@
+import NetFS
 import XCTest
 @testable import ExplorerKit
 
@@ -62,11 +63,95 @@ final class WindowTests: TempCase {
     func testLook() {
         XCTAssertEqual(vc.items.map(\.name), ["Letters", "Taxes", "notes.txt", "photo.jpg", "report 2.docx", "report 10.docx"])
         select("photo.jpg"); window.makeFirstResponder(vc.table); settle()
+        XCTAssertEqual(vc.tree.outline.tableColumns[0].width, vc.tree.scroll.contentSize.width, accuracy: 1)
         window.appearance = NSAppearance(named: .aqua); settle(0.2); picture("light")
         window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("dark")
         window.appearance = NSAppearance(named: .aqua)
         vc.ribbon.tabs[1].performClick(nil); settle(0.2); picture("share")
         vc.ribbon.tabs[2].performClick(nil); vc.togglePreview(nil); vc.largeIcons(nil); settle(1); picture("icons")
+    }
+    func testOnlyTheRowUnderThePointerIsLit() {
+        for i in 0..<200 { put("long/d\(i)/x", "") }
+        openFolder("long"); wait { self.vc.items.count == 200 }
+        let was = HoverScrollView.pointer; defer { HoverScrollView.pointer = was }
+        let enter = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+        func check(_ list: NSView, _ name: String) {
+            func lit() -> [NSView] { list.subviews.filter { ($0 as? Hovers)?.isOver == true } }
+            var at = NSPoint.zero
+            HoverScrollView.pointer = { _ in at }
+            at = list.convert(NSPoint(x: list.visibleRect.midX, y: list.visibleRect.minY + 70), to: nil)
+            for _ in 0..<8 {
+                list.subviews.first { $0 is Hovers && $0.frame.contains(list.convert(at, from: nil)) }?.mouseEntered(with: enter)
+                list.scroll(NSPoint(x: 0, y: list.visibleRect.minY + 90)); settle(0.05)
+                XCTAssertLessThanOrEqual(lit().count, 1, name)
+                XCTAssertTrue(lit().allSatisfy { $0.frame.contains(list.convert(at, from: nil)) }, name)
+            }
+            HoverScrollView.pointer = { _ in nil }; list.scroll(.zero); XCTAssertEqual(lit().count, 0, name)
+        }
+        check(vc.table, "list"); XCTAssertTrue(vc.selection.isEmpty)
+        let disk = vc.tree.roots.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
+        XCTAssertGreaterThan(vc.tree.outline.frame.height, vc.tree.scroll.contentSize.height + 90); check(vc.tree.outline, "tree")
+        vc.mediumIcons(nil); settle(); check(vc.icons, "icons")
+    }
+    func testTreeFollowsAndKeepsItsPlace() {
+        let o = vc.tree.outline
+        func marked() -> String? { (o.item(atRow: o.selectedRow) as? TreeNode)?.url.path }
+        vc.toggleHidden(nil) // the temporary folder is below a hidden one
+        wait("marks") { marked() == self.at("Documents").path }
+        vc.open(at("Documents/Letters")); wait("follows") { marked() == self.at("Documents/Letters").path }
+        o.scroll(.zero); settle(0.2); let y = o.visibleRect.minY
+        put("Documents/Letters/new.txt"); wait { self.vc.items.count == 2 }; settle(0.5)
+        XCTAssertEqual(o.visibleRect.minY, y, "stays where it was scrolled to"); XCTAssertEqual(marked(), at("Documents/Letters").path)
+    }
+    func testNetwork() throws {
+        var asked: [URL] = []
+        vc.mount = { asked.append($0); return .mounted([self.at("Downloads")]) }
+        vc.askAddress = { _ in "smb://me:secret@saturn/data" }
+        vc.connectToServer(nil); wait { self.vc.folder.path == self.at("Downloads").path }
+        XCTAssertEqual(asked.map(\.absoluteString), ["smb://me:secret@saturn/data"])
+        XCTAssertEqual(vc.defaults.stringArray(forKey: "servers"), ["smb://me@saturn/data"], "no password is kept")
+        let net = vc.tree.network; vc.tree.outline.expandItem(net); settle(1)
+        let saved = try XCTUnwrap(net.children?.first { $0.title == "data on saturn" })
+        let menu = NSMenu(); vc.fillTreeMenu(menu, saved); XCTAssertEqual(menu.items.map(\.title), ["Connect", "Remove from List"])
+        vc.tree.outline.scrollRowToVisible(vc.tree.outline.row(forItem: net.children!.last!)); settle(0.2); picture("network")
+        vc.mount = { _ in .failed(OperationError("no")) }; vc.typed("\\\\saturn\\data"); wait { self.asked.count == 1 }
+        vc.mount = { _ in .cancelled }; vc.connect(URL(string: "smb://x/y")!); settle(); XCTAssertEqual(self.asked.count, 1); XCTAssertNil(vc.note)
+        Network.forget(URL(string: "smb://me@saturn/data")!, vc.defaults); XCTAssertFalse(net.children!.contains { $0.title == "data on saturn" })
+    }
+    func testDeleteWithoutTrash() {
+        vc.moveToTrash = { _ in throw NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError) }
+        select("notes.txt"); answers = [0, 1]; vc.deleteItems(nil); wait { self.asked.count == 2 }; settle()
+        XCTAssertTrue(Operations.exists(at("Documents/notes.txt")), "not without a yes")
+        select("notes.txt"); answers = [0, 0]; vc.deleteItems(nil); wait { !Operations.exists(self.at("Documents/notes.txt")) }
+    }
+    func testDiskImageIsShownAndEjected() throws {
+        guard ProcessInfo.processInfo.environment["PICTURES"] != nil else { throw XCTSkip("mounts a disk image") }
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+        p.arguments = ["create", "-quiet", "-size", "10m", "-fs", "HFS+", "-volname", "ExplorerTest", "-attach", at("disk.dmg").path]
+        try p.run(); p.waitUntilExit(); XCTAssertEqual(p.terminationStatus, 0)
+        wait("shown") { self.vc.tree.places.contains { $0.title == "ExplorerTest" && $0.canEject } }
+        XCTAssertFalse(vc.tree.places.first { $0.url.path == "/" }!.canEject)
+        let v = vc.tree.places.first { $0.title == "ExplorerTest" }!.url
+        vc.open(v); settle(); XCTAssertEqual(vc.ejectable, v); picture("disk")
+        let t = Date(); vc.ejectDisk(nil); while vc.note != nil, Date().timeIntervalSince(t) < 40 { settle(0.5) }; print("EJECTING", Date().timeIntervalSince(t)); wait("ejected") { !self.vc.tree.places.contains { $0.title == "ExplorerTest" } }
+        XCTAssertFalse(Files.isFolder(v)); XCTAssertEqual(asked, []); XCTAssertNotEqual(vc.folder.path, v.path)
+    }
+    /// Needs a file server: SMB_TEST=smb://name:password@localhost/share
+    func testRealServer() throws {
+        guard let s = ProcessInfo.processInfo.environment["SMB_TEST"] else { throw XCTSkip("no file server given") }
+        vc.mount = { Network.mount($0, open: [kNAUIOptionKey: kNAUIOptionNoUI, kNetFSAllowLoopbackKey: true]) }
+        vc.askAddress = { _ in s }
+        vc.connectToServer(nil); wait("connect") { self.vc.note == nil }
+        XCTAssertEqual(asked, []); XCTAssertTrue(vc.folder.path.hasPrefix("/Volumes/"), vc.folder.path); let share = vc.folder
+        print("SERVERS", vc.defaults.stringArray(forKey: "servers") ?? []); XCTAssertEqual(vc.ejectable, share)
+        wait("list") { self.vc.items.contains { $0.name == "hello.txt" } }; picture("share-open")
+        vc.transfer([at("Documents/notes.txt"), at("Documents/Letters")], to: share, move: false); wait("copy") { self.vc.items.contains { $0.name == "Letters" } }
+        select("notes.txt"); answers = [0, 0]; vc.deleteItems(nil); wait("delete") { !self.vc.busy && !self.vc.items.contains { $0.name == "notes.txt" } }
+        print("DELETE ASKED", asked); asked = []
+        vc.connectToServer(nil); wait { self.vc.note == nil }; XCTAssertEqual(asked, [], "again"); XCTAssertEqual(vc.folder, share)
+        let t = Date(); vc.ejectDisk(nil); while vc.note != nil, Date().timeIntervalSince(t) < 40 { settle(0.2) }; print("EJECTING share", Date().timeIntervalSince(t)); wait("eject") { self.vc.note == nil && !Files.isFolder(share) }; XCTAssertEqual(asked, [])
+        ServerFinder.shared.start(); settle(4); print("FOUND", ServerFinder.shared.servers.map(\.name))
+        if let me = ServerFinder.shared.servers.first { var u: URL?; ServerFinder.shared.address(of: me) { u = $0 }; settle(3); print("ADDRESS", u as Any) }
     }
     func testGoingAround() {
         openFolder("Documents/Letters"); XCTAssertEqual(vc.items.map(\.name), ["a.txt"])

@@ -19,6 +19,34 @@ jobs:
         with:
           name: pictures
           path: pictures
+  network:
+    # A real file server on the same Mac, with a throw-away account.
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: File server
+        run: |
+          pw="T$(openssl rand -hex 12)"; echo "::add-mask::$pw"
+          sudo sysadminctl -addUser smbtest -password "$pw" 2>&1 | grep -v -i password || true
+          sudo pwpolicy -u smbtest -sethashtypes SMB-NT on || true
+          sudo dscl . -passwd /Users/smbtest "$pw"
+          sudo mkdir -p /Users/Shared/Exchange && echo hello | sudo tee /Users/Shared/Exchange/hello.txt >/dev/null && sudo chmod -R 777 /Users/Shared/Exchange
+          sudo sharing -a /Users/Shared/Exchange -S Exchange -n Exchange -s 001
+          sudo launchctl enable system/com.apple.smbd
+          sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.smbd.plist || sudo launchctl kickstart -k system/com.apple.smbd
+          sleep 2; nc -z localhost 445 && echo "SMB answers"
+          mkdir -p /tmp/m; mount_smbfs -N "//smbtest:$pw@localhost/Exchange" /tmp/m && ls /tmp/m
+          echo "EJECTING share with diskutil"; time diskutil unmount /tmp/m
+          hdiutil create -quiet -size 10m -fs HFS+ -volname Timing -attach /tmp/t.dmg; echo "EJECTING image with diskutil"; time diskutil eject /Volumes/Timing
+          echo "SMB_TEST=smb://smbtest:$pw@localhost/Exchange" >> "$GITHUB_ENV"
+      - name: Connect, copy, delete, eject
+        run: mkdir -p pictures && PICTURES="$PWD/pictures" swift test --filter testRealServer
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network
+          path: pictures
   build:
     runs-on: macos-latest
     timeout-minutes: 15

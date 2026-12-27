@@ -24,11 +24,11 @@ public final class ExplorerViewController: NSViewController {
     static var cut: (change: Int, urls: [URL])?
     static var undoLog: [[(from: URL, to: URL)]] = []
 
-    let table = FileTable(), tree = TreeController(), pathBar = PathBar()
+    let table = FileTable(), tree: TreeController, pathBar = PathBar()
     let filter = NSSearchField(), status = NSTextField(labelWithString: ""), spinner = NSProgressIndicator()
     let icons = IconGrid(), preview = QLPreviewView(frame: .zero, style: .compact)!
     private(set) var ribbon: Ribbon!
-    private let split = NSSplitView(), listScroll = NSScrollView(), iconScroll = NSScrollView()
+    private let split = NSSplitView(), listScroll = HoverScrollView(), iconScroll = HoverScrollView()
     private var splitReady = false, syncing = false
     private var found: [FileItem]?, searchId = 0, searchTimer: Timer?
     private(set) var searching = false
@@ -48,6 +48,13 @@ public final class ExplorerViewController: NSViewController {
     var showHidden: Bool { didSet { defaults.set(showHidden, forKey: "hidden") } }
     var sort: Sorting
     let promiseQueue = OperationQueue()
+    /// Said in the status bar while a server or disk takes its time.
+    var note: String? { didSet { note == nil ? (busy || searching ? () : spinner.stopAnimation(nil)) : spinner.startAnimation(nil); update() } }
+    var connecting: Set<URL> = []
+    var moveToTrash: (URL) throws -> Void = Operations.trash
+    // Tests replace these.
+    var mount: (URL) -> Network.Answer = { Network.mount($0) }
+    var askAddress: (_ saved: [String]) -> String? = ExplorerViewController.showAddressDialog
 
     /// Shows a question and returns the index of the button; tests replace it.
     var ask: (_ title: String, _ text: String, _ buttons: [String], _ all: Bool) -> (Int, all: Bool) = { title, text, buttons, all in
@@ -62,7 +69,7 @@ public final class ExplorerViewController: NSViewController {
     }
 
     public init(folder: URL? = nil, defaults: UserDefaults = .standard) {
-        self.defaults = defaults
+        self.defaults = defaults; tree = TreeController(defaults: defaults)
         let last = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0, isDirectory: false) }
         self.folder = Files.clean(folder ?? last.flatMap { Files.isFolder($0) ? $0 : nil } ?? FileManager.default.homeDirectoryForCurrentUser)
         showHidden = defaults.bool(forKey: "hidden")
@@ -122,7 +129,8 @@ public final class ExplorerViewController: NSViewController {
             ]),
             .init(title: "New", parts: [
                 .large(B(title: "New folder", symbol: "folder.badge.plus", color: gold, tip: "New folder (⇧⌘N)", action: #selector(newFolder(_:)), on: idle)),
-                .small([B(title: "Text file", symbol: "doc.badge.plus", color: dim, tip: "New text document", action: #selector(newTextFile(_:)), on: idle)]),
+                .small([B(title: "Text file", symbol: "doc.badge.plus", color: dim, tip: "New text document", action: #selector(newTextFile(_:)), on: idle),
+                        B(title: "Connect", symbol: "network", color: blue, tip: "Connect to a server or network share (⌘K)", action: #selector(connectToServer(_:)))]),
             ]),
             .init(title: "Open", parts: [
                 .large(B(title: "Properties", symbol: "info.circle", color: dim, tip: "Properties (⌘I)", action: #selector(properties(_:)))),
@@ -299,12 +307,23 @@ public final class ExplorerViewController: NSViewController {
     public override func viewDidLayout() {
         super.viewDidLayout()
         if !splitReady, split.bounds.width > 300 { placeDividers() }
+        tree.fit()
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
         tree.drops = self; tree.showHidden = showHidden
         tree.onOpen = { [unowned self] in self.open($0, focusList: false) }
+        tree.onEject = { [unowned self] in self.eject($0) }
+        tree.onMenu = { [unowned self] in self.fillTreeMenu($0, $1) }
+        tree.onNode = { [unowned self] in
+            switch $0.kind {
+            case .server(let s): self.connect(s)
+            case .saved(let url): self.connect(url)
+            case .connect: self.connectToServer(nil)
+            default: break
+            }
+        }
         let ws = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
             ws.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
@@ -316,7 +335,7 @@ public final class ExplorerViewController: NSViewController {
 
     @objc private func disksChanged() {
         tree.reloadPlaces()
-        if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) } else { tree.reveal(folder) }
+        if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) }
     }
     @objc private func windowActive(_ note: Notification) { if note.object as? NSWindow === view.window { reloadSoon() } }
 
@@ -346,6 +365,7 @@ public final class ExplorerViewController: NSViewController {
 
     func typed(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { focusList(); return }
+        if let server = Network.address(text) { connect(server); return }
         let url = Files.typed(text, in: folder)
         if Files.isFolder(url), !NSWorkspace.shared.isFilePackage(atPath: url.path) { open(url) }
         else if Operations.exists(url) { open(Files.parent(url), select: [url.lastPathComponent]) }
@@ -428,7 +448,7 @@ public final class ExplorerViewController: NSViewController {
                 }
                 var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants, .producesRelativePathURLs]
                 if !hidden { options.insert(.skipsHiddenFiles) }
-                let walk = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: options)
+                let walk = FileManager.default.enumerator(at: Files.real(dir), includingPropertiesForKeys: nil, options: options)
                 while !stop, hits.count < 5000 {
                     guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
                     if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.child(dir, url.relativePath))) }
@@ -461,7 +481,7 @@ public final class ExplorerViewController: NSViewController {
     }
 
     // MARK: Status
-    func setBusy(_ on: Bool) { busy = on; on ? spinner.startAnimation(nil) : spinner.stopAnimation(nil); update() }
+    func setBusy(_ on: Bool) { busy = on; on || note != nil ? spinner.startAnimation(nil) : spinner.stopAnimation(nil); update() }
 
     func update() {
         for (b, on) in buttons { b.isEnabled = on() }
@@ -480,7 +500,7 @@ public final class ExplorerViewController: NSViewController {
             if size > 0 { text += "     " + Self.size(size) }
         }
         if searching { text += "     Searching…" }
-        status.stringValue = text
+        status.stringValue = note ?? text
     }
     static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
     static let date: DateFormatter = { let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short; return f }()
@@ -605,6 +625,7 @@ extension ExplorerViewController: NSSplitViewDelegate {
     public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { p - (i == 0 ? 200 : 120) }
     public func splitView(_ v: NSSplitView, shouldAdjustSizeOfSubview sub: NSView) -> Bool { sub !== tree.scroll && sub !== preview }
     public func splitViewDidResizeSubviews(_ note: Notification) {
+        tree.fit()
         // Only a drag of the divider carries its index.
         guard note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
         if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }

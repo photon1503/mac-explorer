@@ -13,7 +13,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
-    private func openWindow(_ folder: URL?, tabOf parent: NSWindow? = nil) {
+    func openWindow(_ folder: URL?, tabOf parent: NSWindow? = nil) {
         let vc = ExplorerViewController(folder: folder)
         let w = NSWindow(contentViewController: vc)
         w.title = "Simple Explorer"; w.isReleasedWhenClosed = false; w.delegate = self; w.isRestorable = false
@@ -66,6 +66,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("New Text Document", #selector(VC.newTextFile(_:)), "", []), nil,
             ("Open", #selector(VC.openSelection(_:)), down, .command), ("Rename", #selector(VC.renameItem(_:)), "", []),
             ("Delete", #selector(VC.deleteItems(_:)), "\u{8}", .command), ("Properties", #selector(VC.properties(_:)), "i", .command), nil,
+            ("Eject Disk", #selector(VC.ejectDisk(_:)), "e", .command), nil,
             ("Close Window", #selector(NSWindow.performClose(_:)), "w", .command),
         ])
         add("Edit", [
@@ -81,7 +82,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),
             ("Up One Folder", #selector(VC.goUp(_:)), up, .command), ("Home", #selector(VC.goHome(_:)), "h", [.command, .shift]), nil,
-            ("Type a Path", #selector(VC.typePath(_:)), "l", .command),
+            ("Type a Path", #selector(VC.typePath(_:)), "l", .command), ("Connect to Server…", #selector(VC.connectToServer(_:)), "k", .command),
         ])
         add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command), ("Zoom", #selector(NSWindow.performZoom(_:)), "", [])])
         NSApp.windowsMenu = bar.items.last?.submenu

@@ -22,13 +22,13 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
 
     func transfer(_ files: [URL], to dir: URL, move: Bool, then: ((Operations.Outcome) -> Void)? = nil) {
-        let verb = move ? "Moving" : "Copying"
+        let verb = move ? "Moving" : "Copying", far = (try? dir.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == false
         work(move ? "Not everything was moved." : "Not everything was copied.", in: dir, {
             Operations.transfer(files, to: dir, move: move, progress: { i, name in
                 DispatchQueue.main.async { if self.busy { self.status.stringValue = "\(verb) \(i) of \(files.count): \(name)" } }
             }, clash: { name, more in
                 DispatchQueue.main.sync {
-                    let a = self.ask("This folder already has an item named “\(name)”.", "If you replace it, the existing one goes to the Trash.",
+                    let a = self.ask("This folder already has an item named “\(name)”.", far ? "If you replace it, the existing one is deleted, or goes to the Trash if this disk has one." : "If you replace it, the existing one goes to the Trash.",
                                      ["Keep Both", "Replace", "Skip", "Cancel"], more)
                     return ([.keepBoth, .replace, .skip, .cancel][min(max(a.0, 0), 3)], a.all)
                 }
@@ -180,10 +180,20 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         if ask("Move \(what) to the Trash?", "", ["Delete", "Cancel"], false).0 == 0 { trash(s.map(\.url)) }
     }
     func trash(_ urls: [URL]) {
+        var left: [URL] = []
         work("Not everything was moved to the Trash.", in: nil, {
             var out = Operations.Outcome()
-            do { for u in urls { try Operations.trash(u) } } catch { out.error = error }
+            do { for u in urls { do { try self.moveToTrash(u) } catch where Operations.hasNoTrash(error) { left.append(u) } } } catch { out.error = error }
             return out
+        }, then: { _ in
+            guard !left.isEmpty else { return }
+            let what = left.count == 1 ? "“\(left[0].lastPathComponent)”" : "\(left.count) items"
+            guard self.ask("This disk has no Trash. Delete \(what) permanently?", "This cannot be undone.", ["Delete Permanently", "Cancel"], false).0 == 0 else { return }
+            self.work("Not everything was deleted.", in: nil, {
+                var out = Operations.Outcome()
+                do { for u in left { try FileManager.default.removeItem(at: u) } } catch { out.error = error }
+                return out
+            })
         })
     }
     @objc func newFolder(_ sender: Any?) { create { try Operations.newFolder(in: $0) } }
@@ -292,8 +302,8 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         launch([selection.first.flatMap { $0.isFolder ? $0.url : nil } ?? folder], with: app)
     }
 
-    @objc func properties(_ sender: Any?) {
-        let item = selection.first ?? Files.item(folder)
+    @objc func properties(_ sender: Any?) { showProperties(selection.first ?? Files.item(folder)) }
+    func showProperties(_ item: FileItem) {
         let created = (try? item.url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
         let a = NSAlert(), text = NSTextField(wrappingLabelWithString: "")
         func fill(_ size: String) {
@@ -306,7 +316,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         if item.size == nil {
             DispatchQueue.global(qos: .utility).async {
                 var sum: Int64 = 0
-                let all = FileManager.default.enumerator(at: item.url.resolvingSymlinksInPath(), includingPropertiesForKeys: [.fileSizeKey])
+                let all = FileManager.default.enumerator(at: Files.real(item.url), includingPropertiesForKeys: [.fileSizeKey])
                 while !stop, let u = all?.nextObject() as? URL { sum += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
                 let total = sum
                 DispatchQueue.main.async { if !stop { fill(Self.size(total)) } }
@@ -342,6 +352,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         case #selector(copy(_:)), #selector(openSelection(_:)): return some
         case #selector(cut(_:)), #selector(deleteItems(_:)), #selector(renameItem(_:)): return some && !busy
         case #selector(paste(_:)): return canPaste
+        case #selector(ejectDisk(_:)): return ejectable != nil && !busy
         case #selector(undo(_:)): return !Self.undoLog.isEmpty && !busy
         case #selector(newFolder(_:)), #selector(newTextFile(_:)): return !busy
         case #selector(toggleHidden(_:)): item.state = showHidden ? .on : .off; return true
@@ -364,6 +375,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
             add("Open in Terminal", #selector(openTerminal(_:)))
         } else {
             add("Open", #selector(openSelection(_:)))
+            if selection.count == 1, selection[0].isFolder { add("Open in New Tab", #selector(openInTab(_:))); add("Open in New Window", #selector(openInWindow(_:))) }
             let with = menu.addItem(withTitle: "Open With", action: nil, keyEquivalent: ""), sub = NSMenu()
             sub.delegate = self; sub.autoenablesItems = false; with.submenu = sub; line()
             add("Cut", #selector(cut(_:)), "x"); add("Copy", #selector(copy(_:)), "c"); line()

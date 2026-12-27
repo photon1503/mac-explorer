@@ -63,6 +63,30 @@ final class OperationsTests: TempCase {
         put("p/p/f", "keep")
         XCTAssertNotNil(go(["p/p"], ".", move: true, .replace).error); XCTAssertEqual(text("p/p/f"), "keep")
     }
+    func testReplaceWithoutTrash() {
+        let none: (URL) throws -> Void = { _ in throw NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError) }
+        let out = Operations.transfer([at("a/one.txt")], to: at("b"), move: false, trash: none, clash: { _, _ in (.replace, false) })
+        XCTAssertNil(out.error); XCTAssertEqual(text("b/one.txt"), "ONE")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: at("b").path), ["one.txt"])
+    }
+    func testServerAddresses() {
+        func a(_ s: String, _ bare: Bool = false) -> String? { Network.address(s, bare: bare)?.absoluteString }
+        XCTAssertEqual(a("\\\\Saturn\\My Files\\100%"), "smb://Saturn/My%20Files/100%25")
+        XCTAssertEqual(a("SMB://saturn.local/Data"), "smb://saturn.local/Data"); XCTAssertEqual(a("cifs://x/y"), "smb://x/y")
+        XCTAssertEqual(a("saturn/data", true), "smb://saturn/data"); XCTAssertEqual(a("smb://me@saturn:446/a b"), "smb://me@saturn:446/a%20b")
+        for s in ["saturn/data", "/tmp", "~", "file:///tmp", "smb://", "\\\\"] { XCTAssertNil(a(s), s) }
+        XCTAssertEqual(Network.withoutPassword(URL(string: "smb://me:secret@x/y")!).absoluteString, "smb://me@x/y")
+        XCTAssertEqual(Network.title(URL(string: "smb://me@x/my%20y")!), "my y on x")
+    }
+    func testCloudNames() {
+        XCTAssertEqual(Place.clouds(["OneDrive-Personal", "GoogleDrive-a@b.c", "Nextcloud", ".DS_Store"]).map(\.title), ["Google Drive", "Nextcloud", "OneDrive"])
+        XCTAssertEqual(Place.clouds(["OneDrive-Personal", "OneDrive-Work"]).map(\.title), ["OneDrive (Personal)", "OneDrive (Work)"])
+    }
+    func testListThroughALink() throws {
+        XCTAssertTrue(Files.item(URL(fileURLWithPath: "/tmp")).isFolder); XCTAssertNoThrow(try Files.list(URL(fileURLWithPath: "/tmp")))
+        try FileManager.default.createSymbolicLink(at: at("way"), withDestinationURL: at("a"))
+        XCTAssertEqual(try Files.list(at("way")).map(\.url.path).sorted(), [at("way/deep").path, at("way/one.txt").path])
+    }
     func testZipAndShortcut() {
         put("a/-odd name.txt", "odd")
         let z = Operations.zip([at("a/-odd name.txt"), at("a/deep")], in: at("a"))
