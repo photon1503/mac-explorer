@@ -166,7 +166,7 @@ enum Operations {
         return out
     }
 
-    private static func run(_ tool: String, _ arguments: [String], in dir: URL) throws {
+    static func run(_ tool: String, _ arguments: [String], in dir: URL) throws {
         let p = Process(), errors = Pipe()
         p.executableURL = URL(fileURLWithPath: tool); p.arguments = arguments; p.currentDirectoryURL = dir
         p.standardOutput = FileHandle.nullDevice; p.standardError = errors

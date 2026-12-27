@@ -45,6 +45,12 @@ public final class ExplorerViewController: NSViewController {
     private var loadId = 0, watcher: DispatchSourceFileSystemObject?, reloadTimer: Timer?
     var renaming: (field: NSTextField, url: URL, cancelled: Bool)?
     private(set) var busy = false
+    /// The page of This Mac lists places. They can be opened, but not moved, renamed or deleted from there.
+    var isComputer: Bool { Files.isComputer(folder) }
+    var canWrite: Bool { !busy && !isComputer }
+    /// For things that need a folder that exists.
+    var realFolder: URL { isComputer ? URL(fileURLWithPath: "/", isDirectory: false) : folder }
+    func place(_ item: FileItem) -> Place? { isComputer ? tree.places.first { $0.url.path == item.url.path } : nil }
     var showHidden: Bool { didSet { defaults.set(showHidden, forKey: "hidden") } }
     var sort: Sorting
     let promiseQueue = OperationQueue()
@@ -109,8 +115,8 @@ public final class ExplorerViewController: NSViewController {
 
     private func makeRibbon() -> Ribbon {
         typealias B = Ribbon.Button
-        let some = { [unowned self] in !self.selection.isEmpty }, free = { [unowned self] in !self.selection.isEmpty && !self.busy }
-        let idle = { [unowned self] in !self.busy }, paste = { [unowned self] in self.canPaste }
+        let some = { [unowned self] in !self.selection.isEmpty }, free = { [unowned self] in !self.selection.isEmpty && self.canWrite }
+        let idle = { [unowned self] in self.canWrite }, paste = { [unowned self] in self.canPaste }
         let gold = NSColor.pair(0xD9981A, 0xFFD86B), blue = Theme.blue, dim = Theme.dim
         let home: [Ribbon.Group] = [
             .init(title: "Clipboard", parts: [
@@ -198,7 +204,7 @@ public final class ExplorerViewController: NSViewController {
             arrow("arrow.left", "Back", "Back (⌥←)", #selector(goBack(_:))) { [unowned self] in !self.back.isEmpty },
             arrow("arrow.right", "Forward", "Forward (⌥→)", #selector(goForward(_:))) { [unowned self] in !self.forward.isEmpty },
             arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty },
-            arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in self.folder.path != "/" },
+            arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in !self.isComputer },
             pathBar,
             arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true },
             filter,
@@ -331,11 +337,11 @@ public final class ExplorerViewController: NSViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(windowActive(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
         showLayout(); load(select: nil, keep: false)
     }
-    public override func viewDidAppear() { super.viewDidAppear(); focusList() }
+    public override func viewDidAppear() { super.viewDidAppear(); showTitle(); focusList() }
 
     @objc private func disksChanged() {
         tree.reloadPlaces()
-        if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) }
+        if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) } else if isComputer { reloadSoon() }
     }
     @objc private func windowActive(_ note: Notification) { if note.object as? NSWindow === view.window { reloadSoon() } }
 
@@ -351,15 +357,21 @@ public final class ExplorerViewController: NSViewController {
         let same = url.path == folder.path
         folder = url
         if !same { clearSearch() } else if !filter.stringValue.isEmpty { search(after: 0) }
-        Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0); Self.recent = Array(Self.recent.prefix(12))
+        if !isComputer { Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0) }; Self.recent = Array(Self.recent.prefix(12))
         defaults.set(url.path, forKey: "folder")
         load(select: select, keep: same)
         if focusList { self.focusList() }
     }
     @objc func goBack(_ sender: Any?) { if let u = back.popLast() { forward.append(folder); show(u) } }
     @objc func goForward(_ sender: Any?) { if let u = forward.popLast() { back.append(folder); show(u) } }
-    @objc func goUp(_ sender: Any?) { if folder.path != "/" { open(Files.parent(folder), select: [folder.lastPathComponent]) } }
+    @objc func goUp(_ sender: Any?) {
+        if isComputer { return }
+        let root = Place.root(of: folder, in: tree.places)
+        if root.inComputer, root.url.path == folder.path { open(Files.computer, select: [root.title]); return }
+        if folder.path != "/" { open(Files.parent(folder), select: [folder.lastPathComponent]) }
+    }
     @objc func goHome(_ sender: Any?) { open(FileManager.default.homeDirectoryForCurrentUser) }
+    @objc func goComputer(_ sender: Any?) { open(Files.computer) }
     @objc func typePath(_ sender: Any?) { pathBar.edit() }
     @objc func findInFolder(_ sender: Any?) { view.window?.makeFirstResponder(filter) }
 
@@ -378,6 +390,7 @@ public final class ExplorerViewController: NSViewController {
         let id = loadId, dir = folder
         if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); message.isHidden = true; table.scroll(.zero) }
         filter.placeholderString = "Search \(dir.path == "/" ? "this disk" : dir.lastPathComponent)"
+        showTitle()
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
         watch(dir); update()
         DispatchQueue.global(qos: .userInitiated).async {
@@ -394,13 +407,22 @@ public final class ExplorerViewController: NSViewController {
             }
         }
     }
+    /// "Documents — Simple Explorer 1.2"; a tab shows only the folder.
+    func showTitle() {
+        guard let w = view.window else { return }
+        let root = Place.root(of: folder, in: tree.places), name = root.url.path == folder.path ? root.title : folder.lastPathComponent
+        w.title = "\(name) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
+        w.tab.title = name
+    }
     func arrange(select: [String]? = nil) {
         let paths = Set(select?.map { Files.child(folder, $0).path } ?? selection.map(\.url.path))
         found = found?.filter { Operations.exists($0.url) }
         table.tableColumn(withIdentifier: .init("where"))?.isHidden = found == nil
-        items = Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: filter.stringValue)
+        let text = filter.stringValue.trimmingCharacters(in: .whitespaces)
+        items = isComputer ? all.filter { text.isEmpty || $0.name.localizedStandardContains(text) } // in the order of the tree
+            : Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: text)
         table.reloadData(); icons.reloadData()
-        let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) })
+        let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) || isComputer && select?.contains(items[$0].name) == true })
         table.selectRowIndexes(rows, byExtendingSelection: false)
         syncIcons()
         if select != nil, let first = rows.first {
@@ -432,6 +454,7 @@ public final class ExplorerViewController: NSViewController {
     private func stopSearch() { searchId += 1; searchTimer?.invalidate(); found = nil; if searching { searching = false; spinner.stopAnimation(nil) } }
     func clearSearch() { filter.stringValue = ""; stopSearch() }
     private func search(after delay: TimeInterval) {
+        guard !isComputer else { return }
         searchId += 1; searchTimer?.invalidate()
         let id = searchId, dir = folder, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         searching = true; spinner.startAnimation(nil); update()
@@ -490,6 +513,7 @@ public final class ExplorerViewController: NSViewController {
             let one = selection.count == 1 ? selection[0].url : nil
             if (preview.previewItem as? NSURL) as URL? != one { preview.previewItem = one.map { $0 as NSURL } }
         }
+        updateQuickLook()
         guard !busy else { return }
         let s = selection, away = found == nil ? all.count - items.count : 0
         func count(_ n: Int) -> String { n == 1 ? "1 item" : "\(n) items" }
@@ -522,7 +546,7 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
             let cell = v.makeView(withIdentifier: id, owner: nil) as? NameCell ?? NameCell(id: id)
             cell.textField?.stringValue = item.name
             cell.textField?.isEditable = false
-            cell.imageView?.image = item.isFolder ? Theme.folder : NSWorkspace.shared.icon(forFile: item.url.path)
+            cell.imageView?.image = item.isFolder ? place(item)?.icon ?? Theme.folder : NSWorkspace.shared.icon(forFile: item.url.path)
             cell.imageView?.alphaValue = isCut.contains(item.url.path) ? 0.4 : item.isHidden ? 0.6 : 1
             cell.toolTip = item.name
             return cell
@@ -562,7 +586,7 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
 
     // Dragging out hands over real files, so Finder, Mail and other apps accept them.
     public func tableView(_ v: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        renaming == nil ? items[row].url as NSURL : nil
+        renaming == nil && !isComputer ? items[row].url as NSURL : nil
     }
     public func tableView(_ v: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         // Dropped on the Trash in the Dock.
@@ -596,7 +620,7 @@ enum DragTypes {
 extension ExplorerViewController: DropHandler {
     /// Moves on the same disk and copies to another one. Option always copies, Command always moves.
     func dropOperation(_ info: NSDraggingInfo, to dir: URL) -> NSDragOperation {
-        guard !busy else { return [] }
+        guard !busy, !Files.isComputer(dir) else { return [] }
         let files = DragTypes.files(info.draggingPasteboard), mask = info.draggingSourceOperationMask
         guard let first = files.first else { return DragTypes.promises(info.draggingPasteboard).isEmpty || !mask.contains(.copy) ? [] : .copy }
         if files.contains(where: { $0.path == dir.path || Place.contains($0, dir) }) { return [] }

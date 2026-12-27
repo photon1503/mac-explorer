@@ -23,8 +23,9 @@ final class ScreenshotTests: XCTestCase {
 
         NSApplication.shared.setActivationPolicy(.regular)
         let d = UserDefaults(suiteName: "explorer-shots")!; d.removePersistentDomain(forName: "explorer-shots")
+        Updater.version = NSDictionary(contentsOfFile: "Resources/Info.plist")?["CFBundleShortVersionString"] as? String ?? ""
         let vc = ExplorerViewController(folder: Files.child(home, "Documents"), defaults: d)
-        let w = NSWindow(contentViewController: vc); w.title = "Simple Explorer"; w.isReleasedWhenClosed = false
+        let w = NSWindow(contentViewController: vc); w.isReleasedWhenClosed = false
         w.setContentSize(NSSize(width: 1016, height: 560)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         func settle(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
         func shoot(_ name: String, _ look: NSAppearance.Name) throws {

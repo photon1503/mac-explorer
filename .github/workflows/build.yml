@@ -1,5 +1,8 @@
 name: Build
-on: push
+on:
+  push:
+  # "Run workflow" on main also publishes the version of Info.plist, with the text of RELEASE.md.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -64,7 +67,36 @@ jobs:
           codesign --verify --strict "build/Simple Explorer.app"
           lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer"
           ditto -c -k --keepParent "build/Simple Explorer.app" app/SimpleExplorer.zip
+      - name: Update an old copy to the latest release
+        run: |
+          pkill -x SimpleExplorer; sleep 1
+          mkdir -p /tmp/old && ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
+          old="/tmp/old/Simple Explorer.app"; version() { plutil -extract CFBundleShortVersionString raw "$old/Contents/Info.plist"; }
+          plutil -replace CFBundleShortVersionString -string 0.9 "$old/Contents/Info.plist" && codesign --force --sign - "$old"
+          open -n "$old" --args --install-update; sleep 2; first=$(pgrep -x SimpleExplorer)
+          for i in $(seq 30); do sleep 2; now=$(pgrep -x SimpleExplorer || true); [ "$(version)" != 0.9 ] && [ -n "$now" ] && [ "$now" != "$first" ] && break; done
+          echo "UPDATED 0.9 to $(version), process $first to $now"; screencapture -x app/updated.png || true
+          [ "$(version)" != 0.9 ] && [ -n "$now" ] && [ "$now" != "$first" ]
+          codesign --verify --strict "$old"
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleExplorer
           path: app
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [test, network, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SimpleExplorer
+          path: app
+      - name: Publish
+        run: |
+          v=$(python3 -c "import plistlib; print(plistlib.load(open('Resources/Info.plist','rb'))['CFBundleShortVersionString'])")
+          gh release create "v$v" app/SimpleExplorer.zip --target "$GITHUB_SHA" --title "Simple Explorer $v" --notes-file RELEASE.md

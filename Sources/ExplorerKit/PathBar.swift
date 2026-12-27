@@ -72,6 +72,8 @@ final class PathBar: NSView, NSTextFieldDelegate {
             b.setContentCompressionResistancePriority(.init(200 + Float(crumbs.count)), for: .horizontal)
             crumbs.append(b); stack.addArrangedSubview(b)
         }
+        func arrow() { let a = NSTextField(labelWithString: "›"); a.textColor = Theme.dim; stack.addArrangedSubview(a) }
+        if root.inComputer { add(Place.computer.title, Files.computer); arrow() }
         add(root.title, root.url)
         var at = root.url
         let parts = url.path.dropFirst(root.url.path.count).split(separator: "/").map(String.init)
@@ -80,15 +82,14 @@ final class PathBar: NSView, NSTextFieldDelegate {
             // A deep path keeps its last four folders.
             let left = parts.count - i
             if left > 5 { continue }
-            let arrow = NSTextField(labelWithString: "›"); arrow.textColor = Theme.dim
-            stack.addArrangedSubview(arrow); add(left == 5 && parts.count > 5 ? "…" : part, at)
+            arrow(); add(left == 5 && parts.count > 5 ? "…" : part, at)
         }
         if field.currentEditor() == nil { finish() }
     }
     @objc private func open(_ sender: CrumbButton) { onOpen(sender.url) }
 
     func edit(text: String? = nil) {
-        field.stringValue = text ?? url.path
+        field.stringValue = text ?? (Files.isComputer(url) ? url.lastPathComponent : url.path)
         field.isHidden = false; stack.isHidden = true; needsDisplay = true
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)

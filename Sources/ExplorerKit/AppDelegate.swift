@@ -1,6 +1,6 @@
 import AppKit
 
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var windows: [NSWindow] = []
 
     public func applicationDidFinishLaunching(_ note: Notification) {
@@ -9,6 +9,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let given = CommandLine.arguments.dropFirst().first { $0.hasPrefix("/") }
         openWindow(given.map { URL(fileURLWithPath: $0) })
         NSApp.activate(ignoringOtherApps: true)
+        let updater = Updater.shared
+        updater.isBusy = { [unowned self] in self.windows.contains { ($0.contentViewController as? ExplorerViewController)?.busy == true } }
+        updater.say = { [unowned self] text in self.windows.forEach { ($0.contentViewController as? ExplorerViewController)?.note = text } }
+        // "--install-update" is the same as agreeing to the question.
+        if CommandLine.arguments.contains("--install-update") { updater.check(agreed: true) } else { updater.start() }
     }
     public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
@@ -16,7 +21,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     func openWindow(_ folder: URL?, tabOf parent: NSWindow? = nil) {
         let vc = ExplorerViewController(folder: folder)
         let w = NSWindow(contentViewController: vc)
-        w.title = "Simple Explorer"; w.isReleasedWhenClosed = false; w.delegate = self; w.isRestorable = false
+        w.isReleasedWhenClosed = false; w.delegate = self; w.isRestorable = false
         w.contentMinSize = NSSize(width: 720, height: 340); w.tabbingIdentifier = "explorer"
         w.setContentSize(NSSize(width: 1020, height: 660)); w.center()
         if windows.isEmpty { w.setFrameAutosaveName("main") }
@@ -31,6 +36,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
     // The + button of the tab bar.
     @objc func newWindowForTab(_ sender: Any?) { newTab(sender) }
+
+    @objc func checkForUpdates(_ sender: Any?) { Updater.shared.check() }
+    @objc func toggleAutoUpdate(_ sender: Any?) { Updater.shared.isAutomatic.toggle() }
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleAutoUpdate(_:)) { item.state = Updater.shared.isAutomatic ? .on : .off }
+        return true
+    }
 
     private func mayStop(_ list: [NSWindow]) -> Bool {
         guard list.contains(where: { ($0.contentViewController as? ExplorerViewController)?.busy == true }) else { return true }
@@ -57,6 +69,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         add("Simple Explorer", [
             ("About Simple Explorer", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", []), nil,
+            ("Check for Updates…", #selector(checkForUpdates(_:)), "", []), ("Check for Updates Automatically", #selector(toggleAutoUpdate(_:)), "", []), nil,
             ("Hide Simple Explorer", #selector(NSApplication.hide(_:)), "h", .command),
             ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), nil,
             ("Quit Simple Explorer", #selector(NSApplication.terminate(_:)), "q", .command),
@@ -64,7 +77,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("File", [
             ("New Window", #selector(newWindow(_:)), "n", .command), ("New Tab", #selector(newTab(_:)), "t", .command), ("New Folder", #selector(VC.newFolder(_:)), "n", [.command, .shift]),
             ("New Text Document", #selector(VC.newTextFile(_:)), "", []), nil,
-            ("Open", #selector(VC.openSelection(_:)), down, .command), ("Rename", #selector(VC.renameItem(_:)), "", []),
+            ("Open", #selector(VC.openSelection(_:)), down, .command), ("Quick Look", #selector(VC.quickLook(_:)), "y", .command), ("Rename", #selector(VC.renameItem(_:)), "", []),
             ("Delete", #selector(VC.deleteItems(_:)), "\u{8}", .command), ("Properties", #selector(VC.properties(_:)), "i", .command), nil,
             ("Eject Disk", #selector(VC.ejectDisk(_:)), "e", .command), nil,
             ("Close Window", #selector(NSWindow.performClose(_:)), "w", .command),
@@ -81,7 +94,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),
-            ("Up One Folder", #selector(VC.goUp(_:)), up, .command), ("Home", #selector(VC.goHome(_:)), "h", [.command, .shift]), nil,
+            ("Up One Folder", #selector(VC.goUp(_:)), up, .command), ("Home", #selector(VC.goHome(_:)), "h", [.command, .shift]), ("This Mac", #selector(VC.goComputer(_:)), "c", [.command, .shift]), nil,
             ("Type a Path", #selector(VC.typePath(_:)), "l", .command), ("Connect to Server…", #selector(VC.connectToServer(_:)), "k", .command),
         ])
         add("Window", [("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m", .command), ("Zoom", #selector(NSWindow.performZoom(_:)), "", [])])

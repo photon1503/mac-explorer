@@ -206,6 +206,7 @@ extension ExplorerViewController {
             menu.addItem(.separator())
             add("Copy Path", #selector(copyItemPath(_:)), node.url); add("Show in Finder", #selector(showItemInFinder(_:)), node.url); add("Properties", #selector(itemProperties(_:)), node.url)
             if node.canEject { menu.addItem(.separator()); add("Eject", #selector(ejectItem(_:)), node.url) }
+        case .computer: add("Open", #selector(openItem(_:)), node.url)
         case .saved(let url): add("Connect", #selector(connectItem(_:)), url); add("Remove from List", #selector(forgetItem(_:)), url)
         case .server, .network, .connect: menu.addItem(withTitle: "Connect to Server…", action: #selector(connectToServer(_:)), keyEquivalent: "").target = self
         }
@@ -217,7 +218,7 @@ extension ExplorerViewController {
     @objc private func copyItemPath(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.path, forType: .string); update() } }
     @objc private func showItemInFinder(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties(Files.item(u)) } }
-    @objc private func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
+    @objc func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
     @objc private func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
     @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults) } }
 }

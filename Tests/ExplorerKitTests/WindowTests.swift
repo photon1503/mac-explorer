@@ -1,4 +1,5 @@
 import NetFS
+import Quartz
 import XCTest
 @testable import ExplorerKit
 
@@ -89,9 +90,35 @@ final class WindowTests: TempCase {
             HoverScrollView.pointer = { _ in nil }; list.scroll(.zero); XCTAssertEqual(lit().count, 0, name)
         }
         check(vc.table, "list"); XCTAssertTrue(vc.selection.isEmpty)
-        let disk = vc.tree.roots.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
+        let disk = vc.tree.tops.first { $0.url.path == "/" }!; vc.tree.outline.expandItem(disk); wait { disk.children != nil }; window.setContentSize(NSSize(width: 1020, height: 340)); settle()
         XCTAssertGreaterThan(vc.tree.outline.frame.height, vc.tree.scroll.contentSize.height + 90); check(vc.tree.outline, "tree")
         vc.mediumIcons(nil); settle(); check(vc.icons, "icons")
+    }
+    func testThisMac() throws {
+        XCTAssertEqual(vc.tree.roots.first?.title, "This Mac"); XCTAssertEqual(vc.pathBar.crumbs.first?.title, "This Mac")
+        vc.pathBar.crumbs[0].performClick(nil); wait { self.vc.isComputer && !self.vc.items.isEmpty }; settle(); picture("this-mac")
+        XCTAssertEqual(window.title, "This Mac — Simple Explorer"); XCTAssertTrue(vc.tree.outline.item(atRow: vc.tree.outline.selectedRow) as? TreeNode === vc.tree.computer)
+        let disk = try XCTUnwrap(vc.items.firstIndex { $0.url.path == "/" }); XCTAssertTrue(vc.items[disk].type.contains("free of"), vc.items[disk].type)
+        // Nothing here may touch the places themselves.
+        vc.table.selectRowIndexes([0], byExtendingSelection: false); let first = vc.items[0].url
+        vc.deleteItems(nil); vc.renameItem(nil); vc.cut(nil); vc.newFolder(nil); vc.zipItems(nil); let to = NSMenuItem(); to.representedObject = at("Downloads"); vc.moveToFolder(to); settle()
+        XCTAssertEqual(asked, []); XCTAssertNil(vc.renaming); XCTAssertNil(ExplorerViewController.cut); XCTAssertTrue(Operations.exists(first)); XCTAssertFalse(vc.canPaste)
+        XCTAssertNil(vc.tableView(vc.table, pasteboardWriterForRow: 0)); XCTAssertEqual(vc.dropOperation(FakeDrag([at("Downloads/a.txt")], .copy), to: Files.computer), [])
+        vc.table.selectRowIndexes([disk], byExtendingSelection: false); vc.openSelection(nil); wait { self.vc.folder.path == "/" && !self.vc.items.isEmpty }
+        vc.goUp(nil); wait { self.vc.isComputer && self.vc.selection.first?.url.path == "/" }
+        vc.goUp(nil); XCTAssertTrue(vc.isComputer); vc.typed("~"); vc.typed("this mac"); XCTAssertTrue(vc.isComputer)
+        vc.largeIcons(nil); settle(); picture("this-mac-icons")
+    }
+    func testQuickLook() throws {
+        func press(_ code: UInt16, _ s: String) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)! }
+        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        vc.table.deselectAll(nil); vc.focusList(); vc.table.keyDown(with: press(49, " ")); settle(0.3)
+        XCTAssertFalse(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible, "nothing selected")
+        select("notes.txt"); vc.table.keyDown(with: press(49, " ")); let p = try XCTUnwrap(QLPreviewPanel.shared()); wait { p.isVisible && p.dataSource === self.vc }
+        XCTAssertEqual(vc.numberOfPreviewItems(in: p), 1); XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "notes.txt")
+        XCTAssertTrue(vc.previewPanel(p, handle: press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!)))); settle(0.3)
+        XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "photo.jpg", "arrow keys go on")
+        vc.quickLook(nil); wait { !p.isVisible }
     }
     func testTreeFollowsAndKeepsItsPlace() {
         let o = vc.tree.outline
