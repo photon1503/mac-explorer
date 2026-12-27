@@ -37,7 +37,8 @@ final class ScreenshotTests: XCTestCase {
             v.effectiveAppearance.performAsCurrentDrawingAppearance { v.cacheDisplay(in: v.bounds, to: rep) }
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
         }
-        settle(1.5)
+        let end = Date().addingTimeInterval(20); while vc.items.count < 8, Date() < end { settle(0.1) } // a busy Mac takes its time
+        settle(1)
         vc.table.selectRowIndexes([try XCTUnwrap(vc.items.firstIndex { $0.name == "Holiday plan.docx" })], byExtendingSelection: false)
         try shoot("details-light", .aqua); try shoot("details-dark", .darkAqua)
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)

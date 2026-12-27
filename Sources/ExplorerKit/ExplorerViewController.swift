@@ -245,7 +245,7 @@ public final class ExplorerViewController: NSViewController {
         bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[3])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 100); filterWidth.priority = .init(700); filterWidth.isActive = true
+        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 84); filterWidth.priority = .init(700); filterWidth.isActive = true
         // In a narrow window the search field gives way before the address bar does.
         let address = pathBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 80); address.priority = .init(720); address.isActive = true
         filter.widthAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true; filter.setContentCompressionResistancePriority(.init(100), for: .horizontal)
@@ -416,14 +416,14 @@ public final class ExplorerViewController: NSViewController {
         guard second == nil else { return }
         let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
         v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
-        second = v; addChild(v); pairReady = false; filterWidth.constant = 100; spare.forEach { $0.isHidden = true }; pathBar.isShort = true; v.pathBar.isShort = true
+        second = v; addChild(v); pairReady = false; filterWidth.constant = 84; spare.forEach { $0.isHidden = true }; pathBar.isShort = true; v.pathBar.isShort = true
         pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
     }
     private func placeSides() {
         guard let s = second, !pairReady, pair.bounds.width > 300 else { return }
         pairReady = true
         // The tree belongs to the left side, so both lists get the same room.
-        let all = pair.bounds.size, t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width, left = min(all.width - 310, max(330, t + (all.width - t) / 2)).rounded()
+        let all = pair.bounds.size, t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width, left = min(all.width - 335, max(330, t + (all.width - t) / 2)).rounded()
         main.frame = NSRect(x: 0, y: 0, width: left, height: all.height)
         s.view.frame = NSRect(x: left + pair.dividerThickness, y: 0, width: all.width - left - pair.dividerThickness, height: all.height)
         pair.adjustSubviews(); pair.setPosition(left, ofDividerAt: 0)
@@ -779,7 +779,7 @@ extension ExplorerViewController: DropHandler {
 
 extension ExplorerViewController: NSSplitViewDelegate {
     public func splitView(_ v: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { v === pair ? 330 : lead == nil && i == 0 ? 110 : p + 200 }
-    public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { v === pair ? p - 310 : p - (lead == nil && i == 0 ? 200 : 120) }
+    public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { v === pair ? p - 335 : p - (lead == nil && i == 0 ? 200 : 120) }
     public func splitView(_ v: NSSplitView, shouldAdjustSizeOfSubview sub: NSView) -> Bool { sub !== tree.scroll && sub !== preview }
     public func splitViewDidResizeSubviews(_ note: Notification) {
         tree.fit()
