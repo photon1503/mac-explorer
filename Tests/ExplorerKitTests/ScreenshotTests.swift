@@ -25,7 +25,7 @@ final class ScreenshotTests: XCTestCase {
         let d = UserDefaults(suiteName: "explorer-shots")!; d.removePersistentDomain(forName: "explorer-shots")
         let vc = ExplorerViewController(folder: Files.child(home, "Documents"), defaults: d)
         let w = NSWindow(contentViewController: vc); w.title = "Simple Explorer"; w.isReleasedWhenClosed = false
-        w.setContentSize(NSSize(width: 1000, height: 560)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        w.setContentSize(NSSize(width: 1016, height: 560)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         func settle(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
         func shoot(_ name: String, _ look: NSAppearance.Name) throws {
             w.appearance = NSAppearance(named: look); settle(0.5)
@@ -41,7 +41,11 @@ final class ScreenshotTests: XCTestCase {
         vc.open(Files.child(home, "Pictures")); settle(1)
         vc.ribbon.tabs[2].performClick(nil); vc.togglePreview(nil); vc.largeIcons(nil); settle(1)
         vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(3)
-        try shoot("icons-light", .aqua)
+        // Quick Look draws the preview in another process, which only a picture of the screen contains.
+        w.appearance = NSAppearance(named: .aqua); w.orderFrontRegardless(); settle(1)
+        let shot = Process(); shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        shot.arguments = ["-x", "-o", "-l", String(w.windowNumber), URL(fileURLWithPath: out).appendingPathComponent("icons-light.png").path]
+        try shot.run(); shot.waitUntilExit(); XCTAssertEqual(shot.terminationStatus, 0)
         w.close()
     }
 

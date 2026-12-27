@@ -1,7 +1,19 @@
-# mac-explorer
+# Simple Explorer
 
-Simple Explorer: a native file manager for the Mac that works like the Windows 10 File Explorer.
-Written in Swift with AppKit, without other dependencies. Needs macOS 12 or later.
+**The Windows 10 File Explorer, for the Mac.** If Finder never felt right to you, this puts back what
+you miss: a folder tree, an address bar you can type in, folders before files, and a real Cut and Paste.
+It is a small native app, written in Swift, free of other dependencies, for macOS 12 or later.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/details-dark.png">
+  <img alt="Simple Explorer with ribbon, folder tree and file list" src="docs/details-light.png">
+</picture>
+
+Large icons with the preview pane:
+
+![Large icons and preview pane](docs/icons-light.png)
+
+## Features
 
 - Ribbon with File, Home, Share and View tabs
 - Folder tree, address bar with clickable folders, details list or icons, preview pane
@@ -23,9 +35,20 @@ With Xcode or Apple's Command Line Tools (`xcode-select --install`):
 This makes `build/Simple Explorer.app`. Move it to Applications.
 
 GitHub Actions also builds the app and runs the tests on every push. The app is attached to each
-run as `SimpleExplorer`. It is not notarized by Apple, so macOS blocks a downloaded copy the first
-time: allow it under System Settings > Privacy & Security > Open Anyway. A copy that you build
-yourself opens directly.
+run as `SimpleExplorer`; downloading it needs a GitHub account.
+
+### "Simple Explorer" not opened
+
+The downloaded app is not notarized by Apple, so macOS says it could not check it for malware and
+blocks it the first time. To open it anyway:
+
+1. Click **Done**, not "Move to Trash".
+2. Open System Settings > Privacy & Security and scroll down to Security.
+3. Next to the line about Simple Explorer, click **Open Anyway** and confirm.
+
+On a German Mac: **Fertig**, then Systemeinstellungen > Datenschutz & Sicherheit > **Dennoch öffnen**.
+
+This is needed once per download. A copy that you build yourself opens directly.
 
 ## Access to files
 
