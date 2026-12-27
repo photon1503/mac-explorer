@@ -203,7 +203,7 @@ public final class ExplorerViewController: NSViewController {
     }
 
     private func makeList() -> NSView {
-        for (key, title, width) in [("name", "Name", 320.0), ("date", "Date modified", 150), ("type", "Type", 170), ("size", "Size", 85), ("where", "Folder", 260)] {
+        for (key, title, width) in [("name", "Name", 320.0), ("where", "Folder", 200), ("date", "Date modified", 150), ("type", "Type", 170), ("size", "Size", 85)] {
             let c = NSTableColumn(identifier: .init(key))
             c.title = title; c.width = width; c.minWidth = 50; c.maxWidth = 2000
             if key == "where" { c.isHidden = true } else { c.sortDescriptorPrototype = NSSortDescriptor(key: key, ascending: true) }
@@ -407,6 +407,7 @@ public final class ExplorerViewController: NSViewController {
     @objc func refresh(_ sender: Any?) { load(select: nil, keep: true) }
 
     // MARK: Search. The open folder answers at once, the folders below it follow.
+    // Relative paths keep results below the folder as it was opened, also through a link.
     @objc func filterChanged(_ sender: Any?) { stopSearch(); arrange(); if !filter.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { search(after: 0.3) } }
     private func stopSearch() { searchId += 1; searchTimer?.invalidate(); found = nil; if searching { searching = false; spinner.stopAnimation(nil) } }
     func clearSearch() { filter.stringValue = ""; stopSearch() }
@@ -425,11 +426,11 @@ public final class ExplorerViewController: NSViewController {
                         if self.renaming == nil { self.found = list; self.arrange() }
                     }
                 }
-                let options: FileManager.DirectoryEnumerationOptions = hidden ? [.skipsPackageDescendants] : [.skipsPackageDescendants, .skipsHiddenFiles]
+                let options: FileManager.DirectoryEnumerationOptions = (hidden ? [] : [.skipsHiddenFiles]).union([.skipsPackageDescendants, .producesRelativePathURLs])
                 let walk = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: options)
                 while !stop, hits.count < 5000 {
                     guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
-                    if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.clean(url))) }
+                    if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.child(dir, url.relativePath))) }
                     if Date().timeIntervalSince(shown) > 0.4 { shown = Date(); send(false) }
                 }
                 if !stop { send(true) }

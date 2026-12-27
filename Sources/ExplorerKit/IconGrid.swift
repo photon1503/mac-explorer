@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookThumbnailing
+import UniformTypeIdentifiers
 
 enum Layout: String {
     case details, medium, large
@@ -71,7 +72,8 @@ final class IconItem: NSCollectionViewItem {
         if item.isFolder { imageView?.image = Theme.folder(side); return }
         let icon = NSWorkspace.shared.icon(forFile: item.url.path); icon.size = NSSize(width: side, height: side)
         imageView?.image = icon
-        guard !item.isPackage else { return }
+        // Pictures, films and PDFs show themselves; a page of text would be blank at this size.
+        guard let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
         let r = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side), scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
         request = r
         QLThumbnailGenerator.shared.generateBestRepresentation(for: r) { [weak self] rep, _ in
