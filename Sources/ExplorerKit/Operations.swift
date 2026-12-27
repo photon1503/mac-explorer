@@ -67,13 +67,13 @@ enum Operations {
 
     static func transfer(_ sources: [URL], to dest: URL, move: Bool,
                          trash: (URL) throws -> Void = Operations.trash,
-                         progress: (Int, String) -> Void = { _, _ in },
+                         job: TransferJob = TransferJob(),
                          clash: (_ name: String, _ more: Bool) -> (Clash, all: Bool)) -> Outcome {
         var out = Outcome(), rule: Clash?
         do {
             for (i, src) in sources.enumerated() {
-                var name = src.lastPathComponent, aside: URL?
-                progress(i + 1, name)
+                var name = src.lastPathComponent, old: URL?
+                try job.check(); job.begin(i + 1, name)
                 guard exists(src) else { throw OperationError("“\(name)” does not exist any more.") }
                 let folder = isRealFolder(src)
                 if isInside(dest, src) { throw OperationError("“\(name)” cannot be put inside itself.") }
@@ -93,34 +93,44 @@ enum Operations {
                         switch choice! {
                         case .cancel: return out
                         case .skip: continue
-                        case .replace:
-                            do { try trash(target) } catch where hasNoTrash(error) {
-                                let old = Files.child(dest, freeName("\(name) (replaced)", in: dest, isFolder: true))
-                                try FileManager.default.moveItem(at: target, to: old); aside = old
-                            }
+                        case .replace: old = target
                         case .keepBoth: name = freeName(name, in: dest, isFolder: folder)
                         }
                     }
                 }
                 let final = Files.child(dest, name)
-                // Both of these fail when the target exists.
-                do {
-                    if move {
-                        try FileManager.default.moveItem(at: src, to: final)
-                        out.moves.append((src, final))
-                    } else {
-                        try FileManager.default.copyItem(at: src, to: final)
-                    }
-                } catch {
-                    // The old one comes back, unless an unfinished copy is in its place; then both stay.
-                    if let old = aside, !exists(final) { try? FileManager.default.moveItem(at: old, to: final) }
-                    throw error
-                }
-                if let old = aside { try FileManager.default.removeItem(at: old) }
+                try put(src, final, over: old, move: move, trash: trash, job: job)
+                if move { out.moves.append((src, final)) }
                 out.created.append(final)
             }
+        } catch is TransferJob.Cancelled {
         } catch { out.error = error }
         return out
+    }
+
+    /// Copies or moves one item. The one that it replaces goes only when the new one is complete.
+    private static func put(_ src: URL, _ final: URL, over old: URL?, move: Bool, trash: (URL) throws -> Void, job: TransferJob) throws {
+        guard let old = old else {
+            if move { try Copier.move(src, to: final, job: job) } else { try Copier.copy(src, to: final, job: job) }
+            return
+        }
+        let dir = Files.parent(final), quick = move && info(src)?.st_dev == info(dir, followLink: true)?.st_dev
+        let ready = quick ? src : Files.child(dir, freeName("\(final.lastPathComponent) (copying)", in: dir, isFolder: true))
+        if !quick { try Copier.copy(src, to: ready, job: job) }
+        var aside: URL?
+        do {
+            do { try trash(old) } catch where hasNoTrash(error) {
+                let away = Files.child(dir, freeName("\(final.lastPathComponent) (replaced)", in: dir, isFolder: true))
+                try FileManager.default.moveItem(at: old, to: away); aside = away
+            }
+            try FileManager.default.moveItem(at: ready, to: final)
+        } catch {
+            if let a = aside, !exists(final) { try? FileManager.default.moveItem(at: a, to: final) }
+            if !quick { try? FileManager.default.removeItem(at: ready) } // only the copy made above
+            throw error
+        }
+        if let a = aside { try FileManager.default.removeItem(at: a) }
+        if move, !quick { try FileManager.default.removeItem(at: src) }
     }
 
     /// Links to the files, as "Paste shortcut" makes them.
@@ -200,7 +210,7 @@ enum Operations {
         return out
     }
 
-    private static func relocate(_ a: URL, to b: URL) throws {
+    static func relocate(_ a: URL, to b: URL) throws {
         // A change of upper and lower case only is the same file on most Mac disks, which moveItem may refuse.
         if exists(b), same(a, b) {
             guard a.path.caseInsensitiveCompare(b.path) == .orderedSame else { throw OperationError("“\(b.lastPathComponent)” already exists.") }

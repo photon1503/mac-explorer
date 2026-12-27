@@ -2,7 +2,7 @@ import AppKit
 
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     private var windows: [NSWindow] = []
-    private var explorers: [ExplorerViewController] { windows.flatMap { tabs($0)?.tabs ?? [] } }
+    private var explorers: [ExplorerViewController] { windows.flatMap { tabs($0)?.tabs.flatMap(\.both) ?? [] } }
 
     public func applicationDidFinishLaunching(_ note: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false // the tabs are our own
@@ -14,7 +14,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         HotKey.shared.onPress = { [unowned self] in self.comeForward() }
         HotKey.shared.update()
         let updater = Updater.shared
-        updater.isBusy = { [unowned self] in self.explorers.contains(where: \.busy) }
+        updater.isBusy = { [unowned self] in Transfers.shared.isActive || self.explorers.contains(where: \.busy) }
         updater.say = { [unowned self] text in self.explorers.forEach { $0.note = text } }
         // "--install-update" is the same as agreeing to the question.
         if CommandLine.arguments.contains("--install-update") { updater.check(agreed: true) } else { updater.start() }
@@ -56,7 +56,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func restore() {
         for s in SavedWindow.load(defaults) {
             let f = s.folders
-            if !f.urls.isEmpty { openWindow(TabsController(f.urls.map { ExplorerViewController(folder: $0) }, current: f.current), frame: s.frame) }
+            if !f.urls.isEmpty { 
+                let list = zip(f.urls, f.others).map { url, other -> ExplorerViewController in let v = ExplorerViewController(folder: url); v.otherFolder = other; return v }
+                openWindow(TabsController(list, current: f.current), frame: s.frame)
+            }
         }
         if windows.isEmpty { openWindow(nil) }
     }
@@ -69,7 +72,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
     private func save() {
-        SavedWindow.save(windows.compactMap { w in tabs(w).map { SavedWindow(tabs: $0.tabs.map(\.folder.path), current: $0.current.flatMap($0.index) ?? 0, frame: NSStringFromRect(w.frame)) } }, defaults)
+        SavedWindow.save(windows.compactMap { w in tabs(w).map { SavedWindow(tabs: $0.tabs.map(\.folder.path), current: $0.current.flatMap($0.index) ?? 0, frame: NSStringFromRect(w.frame), others: $0.tabs.map { $0.otherFolder?.path ?? "" }) } }, defaults)
     }
     public func windowDidMove(_ note: Notification) { saveSoon() }
     public func windowDidResize(_ note: Notification) { saveSoon() }
@@ -82,7 +85,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if tabs(NSApp.keyWindow) == nil { (windows.first { $0.isMainWindow } ?? windows.last)?.makeKeyAndOrderFront(nil) }
     }
 
-    @objc func newWindow(_ sender: Any?) { openWindow(front?.current?.folder) }
+    @objc func newWindow(_ sender: Any?) { openWindow(front?.current?.active.folder) }
     @objc func newTab(_ sender: Any?) { if let t = front { t.newTab(sender) } else { newWindow(sender) } }
     /// Closes the tab, or a window without tabs such as About.
     @objc func closeTab(_ sender: Any?) { if let t = tabs(NSApp.keyWindow) { t.closeTab(sender) } else { NSApp.keyWindow?.performClose(sender) } }
@@ -105,10 +108,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func mayStop(_ list: [ExplorerViewController]) -> Bool {
-        guard list.contains(where: \.busy) else { return true }
+        guard list.flatMap(\.both).contains(where: \.busy) else { return true }
         let a = NSAlert()
-        a.messageText = "Files are still being copied or moved."; a.informativeText = "Stopping now can leave unfinished copies behind."
-        a.addButton(withTitle: "Continue Copying"); a.addButton(withTitle: "Stop Anyway")
+        a.messageText = "Work on files is still going on."; a.informativeText = "Stopping now can leave unfinished files behind."
+        a.addButton(withTitle: "Continue"); a.addButton(withTitle: "Stop Anyway")
         return a.runModal() == .alertSecondButtonReturn
     }
     public func windowShouldClose(_ w: NSWindow) -> Bool { mayStop(tabs(w)?.tabs ?? []) }
@@ -117,7 +120,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         windows.removeAll { $0 === note.object as? NSWindow }
         if !windows.isEmpty { save() }
     }
-    public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply { mayStop(explorers) ? .terminateNow : .terminateCancel }
+    public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard mayStop(explorers) else { return .terminateCancel }
+        guard Transfers.shared.isActive else { return .terminateNow }
+        // Copies belong to no window, so only quitting stops them.
+        let a = NSAlert()
+        a.messageText = "Files are still being copied or moved."; a.informativeText = "If you quit now, what is complete stays, and the unfinished rest is removed."
+        a.addButton(withTitle: "Continue Copying"); a.addButton(withTitle: "Cancel and Quit")
+        guard a.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        Transfers.shared.cancelAll { DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) } }
+        return .terminateLater
+    }
 
     static func menu() -> NSMenu {
         typealias VC = ExplorerViewController
@@ -155,7 +168,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         ])
         add("View", [
             ("Details", #selector(VC.details(_:)), "1", .command), ("Medium Icons", #selector(VC.mediumIcons(_:)), "2", .command), ("Large Icons", #selector(VC.largeIcons(_:)), "3", .command), nil,
-            ("Ribbon", #selector(VC.toggleRibbon(_:)), String(UnicodeScalar(NSF1FunctionKey)!), .control), ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]), nil,
+            ("Ribbon", #selector(VC.toggleRibbon(_:)), String(UnicodeScalar(NSF1FunctionKey)!), .control), ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]),
+            ("Two Folders Side by Side", #selector(VC.togglePair(_:)), "d", [.command, .shift]), ("Other Side", #selector(VC.otherSide(_:)), String(UnicodeScalar(NSF6FunctionKey)!), []), nil,
+            ("Folder Sizes", #selector(VC.folderSizes(_:)), "", []), nil,
             ("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),

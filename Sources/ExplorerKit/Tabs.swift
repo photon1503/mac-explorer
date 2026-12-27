@@ -66,7 +66,7 @@ final class TabsController: NSViewController {
         v.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(v)
         NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: body.topAnchor), v.bottomAnchor.constraint(equalTo: body.bottomAnchor),
                                      v.leadingAnchor.constraint(equalTo: body.leadingAnchor), v.trailingAnchor.constraint(equalTo: body.trailingAnchor)])
-        vc.showTitle(); vc.focusList(); vc.reloadSoon()
+        vc.showTitle(); vc.active.focusList(); vc.both.forEach { $0.reloadSoon() }
         if QLPreviewPanel.sharedPreviewPanelExists(), let p = QLPreviewPanel.shared(), p.isVisible { p.updateController() }
         changed()
     }
@@ -85,7 +85,7 @@ final class TabsController: NSViewController {
         tabs.remove(at: i); vc.onTitle = {}; vc.removeFromParent(); changed()
     }
 
-    @objc func newTab(_ sender: Any?) { open(current?.folder) }
+    @objc func newTab(_ sender: Any?) { open(current?.active.folder) }
     @objc func closeTab(_ sender: Any?) { if let c = current { close(c) } }
     @objc func nextTab(_ sender: Any?) { step(1) }
     @objc func previousTab(_ sender: Any?) { step(-1) }

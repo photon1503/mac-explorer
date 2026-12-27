@@ -5,20 +5,25 @@ import ServiceManagement
 /// An open window with its tabs, kept for the next start.
 struct SavedWindow: Equatable {
     var tabs: [String], current: Int, frame: String
+    /// The second folder of each tab, or "".
+    var others: [String] = []
 
     static func load(_ d: UserDefaults) -> [SavedWindow] {
         (d.array(forKey: "windows") as? [[String: Any]] ?? []).compactMap {
             guard let tabs = $0["tabs"] as? [String], !tabs.isEmpty else { return nil }
-            return SavedWindow(tabs: tabs, current: $0["current"] as? Int ?? 0, frame: $0["frame"] as? String ?? "")
+            return SavedWindow(tabs: tabs, current: $0["current"] as? Int ?? 0, frame: $0["frame"] as? String ?? "", others: $0["others"] as? [String] ?? [])
         }
     }
     static func save(_ list: [SavedWindow], _ d: UserDefaults) {
-        d.set(list.map { ["tabs": $0.tabs, "current": $0.current, "frame": $0.frame] as [String: Any] }, forKey: "windows")
+        d.set(list.map { ["tabs": $0.tabs, "current": $0.current, "frame": $0.frame, "others": $0.others] as [String: Any] }, forKey: "windows")
     }
     /// The folders that still exist, and which of them was open.
-    var folders: (urls: [URL], current: Int) {
+    var folders: (urls: [URL], current: Int, others: [URL?]) {
         let here = tabs.enumerated().map { ($0.offset, URL(fileURLWithPath: $0.element, isDirectory: false)) }.filter { Files.isFolder($0.1) }
-        return (here.map(\.1), here.firstIndex { $0.0 == current } ?? 0)
+        return (here.map(\.1), here.firstIndex { $0.0 == current } ?? 0, here.map { i, _ in
+            guard others.indices.contains(i), !others[i].isEmpty else { return nil }
+            let u = URL(fileURLWithPath: others[i], isDirectory: false); return Files.isFolder(u) ? u : nil
+        })
     }
 }
 

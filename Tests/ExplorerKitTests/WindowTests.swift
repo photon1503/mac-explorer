@@ -254,6 +254,11 @@ final class WindowTests: TempCase {
         print("SERVERS", vc.defaults.stringArray(forKey: "servers") ?? []); XCTAssertEqual(vc.ejectable, share)
         wait("list") { self.vc.items.contains { $0.name == "hello.txt" } }; picture("share-open")
         vc.transfer([at("Documents/notes.txt"), at("Documents/Letters")], to: share, move: false); wait("copy") { self.vc.items.contains { $0.name == "Letters" } }
+        // Replacing on a share, and stopping a copy to it.
+        put("Documents/notes.txt", "newer"); answers = [1]; vc.transfer([at("Documents/notes.txt")], to: share, move: false); wait("replace") { (try? String(contentsOf: Files.child(share, "notes.txt"))) == "newer" }
+        XCTAssertNil(try FileManager.default.contentsOfDirectory(atPath: share.path).first { $0.contains("(replaced)") || $0.contains("(copying)") }); answers = []; asked = []
+        try Data(count: 60_000_000).write(to: at("big")); let j = TransferJob(); var steps = 0; j.onProgress = { [unowned j] in steps += 1; if steps == 3 { j.cancel() } }
+        XCTAssertThrowsError(try Copier.copy(at("big"), to: Files.child(share, "big"), job: j)); print("REAL share copy stopped at", j.state.done, "after", steps, "steps"); XCTAssertFalse(Operations.exists(Files.child(share, "big")))
         select("notes.txt"); answers = [0, 0]; vc.deleteItems(nil); wait("delete") { !self.vc.busy && !self.vc.items.contains { $0.name == "notes.txt" } }
         print("DELETE ASKED", asked); asked = []
         vc.connectToServer(nil); wait { self.vc.note == nil }; XCTAssertEqual(asked, [], "again"); XCTAssertEqual(vc.folder, share)
@@ -360,6 +365,76 @@ final class WindowTests: TempCase {
         for m in AppDelegate.menu().items.compactMap(\.submenu) where ["File", "Edit", "View", "Go"].contains(m.title) {
             for i in m.items { if let a = i.action, !["New Window", "New Tab", "Close Tab", "Close Window"].contains(i.title) { XCTAssertNotNil(vc.table.tryToFind(a), i.title) } }
         }
+    }
+    func testCopyWindow() throws {
+        let t = Transfers.shared, was = t.patience; t.patience = 0; defer { t.patience = was }
+        let gate = DispatchSemaphore(value: 0), j = TransferJob("Copying “Holiday videos” to “Backup”", verb: "Copying", count: 3); var done = 0
+        t.start(j, [], { j in j.setTotal(4_000_000_000); j.begin(2, "beach.mov"); for _ in 0..<12 { j.finish(110_000_000); usleep(200_000) }; gate.wait(); return Operations.Outcome() }, done: { _ in done += 1 })
+        wait("window") { t.window?.isVisible == true && t.rows.first?.bar.isIndeterminate == false }
+        // Everything else goes on meanwhile, in the same tab too.
+        XCTAssertTrue(vc.canWrite); vc.transfer([at("Documents/notes.txt")], to: at("Downloads"), move: false); wait { self.text("Downloads/notes.txt") == "x" }; wait { t.rows.count == 1 }
+        settle(2.6); let row = try XCTUnwrap(t.rows.first); print("REAL copy window:", row.percent.stringValue, row.speed.stringValue, "|", row.name.stringValue, "|", vc.status.stringValue)
+        XCTAssertTrue(row.percent.stringValue.hasSuffix("% complete")); XCTAssertTrue(row.speed.stringValue.contains("/s")); XCTAssertTrue(row.speed.stringValue.contains("left")); XCTAssertTrue(vc.status.stringValue.contains("Copying… "))
+        let old = window; window = t.window; window.appearance = NSAppearance(named: .aqua); picture("copy-window"); window = old
+        row.cancel.performClick(nil); XCTAssertTrue(j.isCancelled); XCTAssertEqual(row.percent.stringValue, "Cancelling…"); gate.signal()
+        wait { done == 1 && !t.isActive }; XCTAssertNil(t.window); XCTAssertFalse(vc.status.stringValue.contains("Copying"))
+        var all = false; t.cancelAll { all = true }; XCTAssertTrue(all)
+    }
+    func testTwoFolders() throws {
+        vc.togglePair(nil); let two = try XCTUnwrap(vc.second); wait { two.items.count == 6 }
+        XCTAssertTrue(vc.active === two); XCTAssertTrue(window.firstResponder === two.table); XCTAssertTrue(two.tree === vc.tree); XCTAssertTrue(two.ribbon === vc.ribbon)
+        two.open(at("Downloads")); wait { two.items.count == 1 }; settle(); XCTAssertEqual(window.title, "Downloads — Simple Explorer"); XCTAssertEqual(vc.tabTitle, "Documents  |  Downloads")
+        XCTAssertGreaterThan(two.view.frame.width, 300); XCTAssertGreaterThan(vc.listView.visibleRect.width, 200)
+        // The ribbon acts on the side with the keyboard.
+        let new = try XCTUnwrap(vc.ribbon.find("New folder")), copy = try XCTUnwrap(vc.ribbon.find("Copy")); XCTAssertFalse(copy.isEnabled)
+        new.performClick(nil); wait { two.renaming != nil }; XCTAssertTrue(Operations.exists(at("Downloads/New folder"))); window.makeFirstResponder(two.table); settle(0.2)
+        two.otherSide(nil); XCTAssertTrue(vc.active === vc); XCTAssertEqual(window.title, "Documents — Simple Explorer"); select("notes.txt"); XCTAssertTrue(copy.isEnabled); copy.performClick(nil); XCTAssertEqual(DragTypes.files(.general).map(\.lastPathComponent), ["notes.txt"])
+        for (n, look) in [("two-folders", NSAppearance.Name.aqua), ("two-folders-dark", .darkAqua)] { window.appearance = NSAppearance(named: look); settle(0.3); picture(n) }
+        // The tree leads the active side and does not change which one that is.
+        two.focusList(); window.makeFirstResponder(vc.tree.outline); XCTAssertTrue(vc.active === two); vc.tree.onOpen(at("Documents/Letters")); wait { two.folder.path == self.at("Documents/Letters").path && two.items.count == 1 }; XCTAssertEqual(vc.folder.path, at("Documents").path)
+        XCTAssertTrue(vc.performDrop(FakeDrag([at("Documents/notes.txt")], .copy), to: two.folder)); wait("both sides follow") { two.items.count == 2 }
+        vc.toggleHidden(nil); XCTAssertEqual(vc.items.count, 7); XCTAssertTrue(two.showHidden)
+        XCTAssertEqual(vc.otherFolder?.path, at("Documents/Letters").path)
+        weak var gone: ExplorerViewController? = two; two.togglePair(nil); XCTAssertNil(vc.second); XCTAssertTrue(vc.active === vc); XCTAssertTrue(window.firstResponder === vc.table); XCTAssertEqual(vc.tabTitle, at("Documents").path); _ = gone
+        settle(); XCTAssertEqual(vc.tree.scroll.superview?.superview?.frame.width ?? 0, window.contentView!.frame.width, accuracy: 1); picture("one-folder-again")
+        // Kept for a tab that was not opened yet.
+        let later = ExplorerViewController(folder: at("Documents"), defaults: vc.defaults); later.otherFolder = at("Downloads"); XCTAssertEqual(later.otherFolder?.path, at("Downloads").path); XCTAssertFalse(later.isViewLoaded)
+        window.contentViewController = later; settle(); XCTAssertEqual(later.second?.folder.path, at("Downloads").path); XCTAssertTrue(later.active === later); window.contentViewController = vc
+    }
+    func testRenameSeveral() throws {
+        select("report 2.docx", "report 10.docx"); let s = vc.renameSheet(vc.selection); _ = s.view
+        XCTAssertEqual(s.names, ["report 2 01.docx", "report 2 02.docx"]); s.name.stringValue = "Plan"; s.changed(nil); XCTAssertEqual(s.names, ["Plan 01.docx", "Plan 02.docx"]); XCTAssertTrue(s.ok.isEnabled)
+        s.mode.selectedSegment = 1; s.find.stringValue = "report"; s.with.stringValue = ""; s.changed(nil); XCTAssertEqual(s.names, [" 2.docx", " 10.docx"])
+        s.with.stringValue = "x/"; s.changed(nil); XCTAssertFalse(s.ok.isEnabled); s.mode.selectedSegment = 0; s.changed(nil)
+        vc.renameItem(nil); settle(0.8); let sheet = try XCTUnwrap(window.attachedSheet), old = window; window = sheet; window.appearance = NSAppearance(named: .aqua); picture("rename-several"); window = old
+        let shown = try XCTUnwrap(vc.presentedViewControllers?.first as? RenameSheet); shown.name.stringValue = "Plan"; shown.go(nil)
+        wait { self.text("Documents/Plan 02.docx") == "x" }; wait { self.vc.selection.map(\.name) == ["Plan 01.docx", "Plan 02.docx"] }; wait { self.window.attachedSheet == nil }
+        vc.undo(nil); wait { Operations.exists(self.at("Documents/report 10.docx")) && Operations.exists(self.at("Documents/report 2.docx")) }; XCTAssertFalse(Operations.exists(at("Documents/Plan 01.docx")))
+    }
+    func testSearchWithFilters() {
+        vc.open(dir); wait { self.vc.items.count == 2 }
+        func pick(_ title: String) { let m = vc.narrow.menu(vc, #selector(ExplorerViewController.narrowPicked(_:))); vc.narrowPicked(m.items.first { $0.title == title }!) }
+        pick("Documents"); wait { !self.vc.searching }; XCTAssertEqual(Set(vc.items.map(\.name)), ["2025.pdf", "report 2.docx", "report 10.docx", "notes.txt", "a.txt"]); XCTAssertTrue(vc.narrowButton.isLit); picture("search-filter")
+        vc.filter.stringValue = "rep"; vc.filterChanged(nil); wait { !self.vc.searching }; XCTAssertEqual(vc.items.count, 2)
+        pick("Clear Filters"); vc.filter.stringValue = ""; vc.filterChanged(nil); XCTAssertEqual(vc.items.count, 2); XCTAssertFalse(vc.narrowButton.isLit)
+        pick("Pictures"); wait { !self.vc.searching }; XCTAssertEqual(vc.items.map(\.name), ["photo.jpg"]); vc.open(at("Documents")); wait { self.vc.items.count == 6 }; XCTAssertFalse(vc.narrow.isOn)
+    }
+    func testPropertiesOfSeveral() {
+        select("Letters", "photo.jpg", "notes.txt"); var sum = Sizes.Sum(); for i in vc.selection { sum = sum + Sizes.of(i.url.path) }
+        let f = Dictionary(uniqueKeysWithValues: ExplorerViewController.facts(vc.selection, sum)); print("REAL properties:", f)
+        XCTAssertEqual(f["Contains"], "3 files, 1 folder"); XCTAssertEqual(f["Type"], "Several types"); XCTAssertEqual(f["Location"], at("Documents").path); XCTAssertTrue(f["Size"]!.contains(840_004.formatted())); XCTAssertNil(f["Created"])
+        let one = Dictionary(uniqueKeysWithValues: ExplorerViewController.facts([vc.items[0]], nil)); XCTAssertEqual(one["Size"], "calculating…"); XCTAssertNotNil(one["Modified"])
+    }
+    func testFolderSizes() throws {
+        put("Documents/Taxes/big.bin", String(repeating: "b", count: 3_000_000)); var shown: URL?
+        let f = FolderSizes.show(at("Documents")) { shown = $0 }; wait { !f.isCounting }
+        XCTAssertEqual(f.rows.prefix(2).map(\.name), ["Taxes", "photo.jpg"]); XCTAssertEqual(f.rows.count, 7, "hidden ones take space too"); XCTAssertEqual(f.total.files, 8); XCTAssertGreaterThan(f.total.disk, 3_800_000)
+        let old = window; window = f.window; window.appearance = NSAppearance(named: .aqua); settle(0.3); picture("folder-sizes"); window = old
+        f.table.selectRowIndexes([1], byExtendingSelection: false); f.showRow(nil); XCTAssertEqual(shown?.path, at("Documents/photo.jpg").path)
+        f.table.selectRowIndexes([0], byExtendingSelection: false); f.openRow(nil); wait { !f.isCounting }; XCTAssertEqual(f.rows.map(\.name), ["big.bin", "2025.pdf"])
+        f.goUp(nil); wait { !f.isCounting }; XCTAssertEqual(f.table.selectedRow, 0); f.window.close(); wait { FolderSizes.all.isEmpty }
+        // The start disk is counted once, without other disks.
+        XCTAssertTrue(FolderSizes.skipped(URL(fileURLWithPath: "/")).contains("/System/Volumes")); XCTAssertTrue(FolderSizes.skipped(at("Documents")).isEmpty)
     }
     func testManyFiles() {
         for i in 0..<3000 { put("many/f\(i).txt", "") }

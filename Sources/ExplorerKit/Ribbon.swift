@@ -114,6 +114,7 @@ final class Ribbon: NSView {
         body.documentView = page; page.scroll(.zero)
         showFold(); update()
     }
+    func find(_ title: String) -> FlatButton? { buttons.first { $0.1.title == title }?.0 }
     func update() { for (v, b) in buttons { v.isEnabled = b.on(); v.isLit = b.lit() } }
 }
 

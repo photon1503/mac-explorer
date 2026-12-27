@@ -3,10 +3,10 @@ import AppKit
 /// Name, version, copyright, license and keyboard shortcuts.
 enum About {
     static let keys: [[(String, String)]] = [
-        [("Return", "Open"), ("Space", "Quick Look"), ("F2", "Rename"), ("⌘X  ⌘C  ⌘V", "Cut, copy, paste"), ("⌘Z", "Undo a move or rename"), ("⌘⌫  or  ⌦", "Delete"),
+        [("Return", "Open"), ("Space", "Quick Look"), ("F2", "Rename one or several"), ("⌘X  ⌘C  ⌘V", "Cut, copy, paste"), ("⌘Z", "Undo a move or rename"), ("⌘⌫  or  ⌦", "Delete"),
          ("⇧⌘N", "New folder"), ("⌘I", "Properties"), ("⌘F", "Search"), ("⌘L", "Type a path"), ("⇧⌘.", "Show hidden items"), ("⌘E", "Eject the open disk"), ("Hold ⌘Q", "Quit")],
         [("⌃⌘E", "Open from any app"), ("⌘T", "New tab"), ("⌘W", "Close tab"), ("⌃⇥  ⌃⇧⇥", "Next, previous tab"), ("⌘N", "New window"), ("⌫  or  ⌘↑", "Up one folder"), ("⌘[  ⌘]", "Back, forward"),
-         ("⇧⌘C", "This Mac"), ("⌘K", "Connect to a server"), ("⌘1  ⌘2  ⌘3", "Details, medium, large icons"), ("⌥⌘P", "Preview pane"), ("⌃F1", "Show or hide the ribbon"), ("⇧⌘W", "Close window")],
+         ("⇧⌘C", "This Mac"), ("⌘K", "Connect to a server"), ("⌘1  ⌘2  ⌘3", "Details, medium, large icons"), ("⌥⌘P", "Preview pane"), ("⇧⌘D", "Two folders side by side"), ("F6", "Go to the other side"), ("⌃F1", "Show or hide the ribbon"), ("⇧⌘W", "Close window")],
     ]
     private(set) static var window: NSWindow?
 

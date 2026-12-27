@@ -169,11 +169,10 @@ extension ExplorerViewController {
     }
 
     func eject(_ volume: URL) {
-        guard !busy else { _ = ask("Files are still being copied or moved.", "Eject the disk when that is done.", ["OK"], false); return }
+        guard !busy, !Transfers.shared.isActive else { _ = ask("Files are still being copied or moved.", "Eject the disk when that is done.", ["OK"], false); return }
         let name = FileManager.default.displayName(atPath: volume.path)
         let local = (try? volume.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
-        if Place.contains(volume, folder) { goHome(nil) }
-        preview.previewItem = nil
+        for p in both { if Place.contains(volume, p.folder) { p.goHome(nil) }; p.preview.previewItem = nil }
         note = "Ejecting \(name)…"
         FileManager.default.unmountVolume(at: volume, options: local ? [.allPartitionsAndEjectDisk, .withoutUI] : [.withoutUI]) { error in
             DispatchQueue.main.async { [weak self] in
@@ -203,6 +202,7 @@ extension ExplorerViewController {
         switch node.kind {
         case .folder:
             add("Open", #selector(openItem(_:)), node.url); add("Open in New Tab", #selector(openInTab(_:)), node.url); add("Open in New Window", #selector(openInWindow(_:)), node.url)
+            add("Open in Terminal", #selector(terminalItem(_:)), node.url); add("Folder Sizes", #selector(sizesItem(_:)), node.url)
             menu.addItem(.separator())
             add("Copy Path", #selector(copyItemPath(_:)), node.url); add("Show in Finder", #selector(showItemInFinder(_:)), node.url); add("Properties", #selector(itemProperties(_:)), node.url)
             if canDelete(node) { menu.addItem(.separator()); add("Delete", #selector(deleteItem(_:)), node.url) }
@@ -217,16 +217,18 @@ extension ExplorerViewController {
     @objc func deleteItem(_ i: NSMenuItem) {
         guard let url = i.representedObject as? URL, !busy, ask("Move “\(url.lastPathComponent)” to the Trash?", "The folder and everything in it.", ["Delete", "Cancel"], false).0 == 0 else { return }
         // Out of the folder before it goes.
-        if Place.contains(url, folder) { open(Files.parent(url)) }
+        for p in both where Place.contains(url, p.folder) { p.open(Files.parent(url)) }
         trash([url])
     }
-    @objc private func openItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { open(u) } }
+    @objc private func openItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { active.open(u) } }
+    @objc private func terminalItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { terminal(u) } }
+    @objc private func sizesItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { sizes(u) } }
     @objc func openInTab(_ i: NSMenuItem) { if let u = target(i) { (NSApp.delegate as? AppDelegate)?.openWindow(u, tabOf: view.window) } }
     @objc func openInWindow(_ i: NSMenuItem) { if let u = target(i) { (NSApp.delegate as? AppDelegate)?.openWindow(u) } }
     private func target(_ i: NSMenuItem) -> URL? { i.representedObject as? URL ?? selection.first { $0.isFolder }?.url }
     @objc private func copyItemPath(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.path, forType: .string); update() } }
     @objc private func showItemInFinder(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
-    @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties(Files.item(u)) } }
+    @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties([Files.item(u)]) } }
     @objc func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
     @objc private func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
     @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults) } }

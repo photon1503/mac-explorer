@@ -95,6 +95,10 @@ jobs:
           say 'key code 48 using {control down, shift down}'; names control-shift-tab 'demo*'
           say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space 'Quick Look*'
           say 'key code 49'; names space-again 'demo*'
+          say 'keystroke "d" using {command down, shift down}'; sleep 1; say 'key code 125'; say 'key code 36'; names two-folders 'Letters*'
+          say 'key code 97'; names other-side 'demo*'
+          say 'keystroke "d" using {command down, shift down}'; names one-folder 'demo*'
+          say 'keystroke "a" using command down'; say 'key code 120'; sleep 1; screencapture -x app/real-rename.png; say 'key code 53'; names rename-cancelled 'demo*'
           say 'keystroke "w" using command down'; names close-tab 'Letters*'
       - name: Tabs come back, and the shortcut works in other apps
         run: |
@@ -102,8 +106,11 @@ jobs:
           names() { sleep 1.5; got=$(say 'get name of every window'); echo "REAL $1: $got"; screencapture -x "app/real-$1.png"; [[ "$got" == $2 ]] || { echo "error: expected $2"; exit 1; }; }
           say 'keystroke "t" using command down'; sleep 1; say 'key code 126 using command down'; names two-tabs 'demo*'
           say 'keystroke "q" using command down'; sleep 0.3; screencapture -x app/real-quit.png; sleep 2; names quit-once 'demo*'
+          say 'keystroke "d" using {command down, shift down}'; sleep 1; say 'key code 125'; say 'key code 36'; names two-folders-again 'Letters*'
           say 'keystroke "q" using command down'; say 'keystroke "q" using command down'; sleep 2; if pgrep -x SimpleExplorer; then echo "error: two presses did not quit"; exit 1; fi
           open -n "build/Simple Explorer.app"; sleep 4; names started-again 'demo*'
+          say 'key code 97'; names two-folders-restored 'Letters*'
+          say 'key code 97'; say 'keystroke "d" using {command down, shift down}'; names one-folder-again 'demo*'
           osascript -e 'tell application "System Events"' -e 'key down command' -e 'key down "q"' -e 'delay 1.6' -e 'key up "q"' -e 'key up command' -e 'end tell'
           sleep 2; if pgrep -x SimpleExplorer; then echo "error: holding did not quit"; exit 1; fi; echo "REAL quit by holding"
           open -n "build/Simple Explorer.app"; sleep 4; names restored 'demo*'

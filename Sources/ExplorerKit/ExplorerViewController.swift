@@ -27,7 +27,18 @@ public final class ExplorerViewController: NSViewController {
     let table = FileTable(), tree: TreeController, pathBar = PathBar()
     let filter = NSSearchField(), status = NSTextField(labelWithString: ""), spinner = NSProgressIndicator()
     let icons = IconGrid(), preview = QLPreviewView(frame: .zero, style: .compact)!
-    private(set) var ribbon: Ribbon!
+    private var ownRibbon: Ribbon!
+    var ribbon: Ribbon! { lead?.ribbon ?? ownRibbon }
+    private lazy var relay = Relay(self)
+    // Two folders side by side: the second has its own list, but shares ribbon and tree of the first.
+    weak var lead: ExplorerViewController?
+    private(set) var second: ExplorerViewController?
+    private(set) var pending: URL?
+    private let pair = NSSplitView(), main = FillView(Theme.window), stripe = FillView(Theme.accent)
+    private var pairReady = false, focusWatch: NSKeyValueObservation?, filterWidth: NSLayoutConstraint!
+    private(set) var secondActive = false { didSet { if secondActive != oldValue { activeChanged() } } }
+    let narrowButton = FlatButton("", image: Theme.symbol("line.3.horizontal.decrease.circle", 15, Theme.text), target: nil, action: nil)
+    var narrow = SearchFilter()
     private let split = NSSplitView(), listScroll = HoverScrollView(), iconScroll = HoverScrollView(), pageScroll = HoverScrollView()
     private(set) lazy var page = ComputerPage(self)
     private var splitReady = false, syncing = false
@@ -75,8 +86,9 @@ public final class ExplorerViewController: NSViewController {
         return (i, a.suppressionButton?.state == .on)
     }
 
-    public init(folder: URL? = nil, defaults: UserDefaults = .standard) {
-        self.defaults = defaults; tree = TreeController(defaults: defaults)
+    public convenience init(folder: URL? = nil, defaults: UserDefaults = .standard) { self.init(folder: folder, defaults: defaults, lead: nil) }
+    init(folder: URL?, defaults: UserDefaults, lead: ExplorerViewController?) {
+        self.defaults = defaults; self.lead = lead; tree = lead?.tree ?? TreeController(defaults: defaults)
         let last = defaults.string(forKey: "folder").map { URL(fileURLWithPath: $0, isDirectory: false) }
         self.folder = Files.clean(folder ?? last.flatMap { Files.isFolder($0) ? $0 : nil } ?? FileManager.default.homeDirectoryForCurrentUser)
         showHidden = defaults.bool(forKey: "hidden")
@@ -90,34 +102,44 @@ public final class ExplorerViewController: NSViewController {
 
     // MARK: Layout
     public override func loadView() {
-        let root = FillView(Theme.window)
-        ribbon = makeRibbon()
+        if lead == nil { ownRibbon = makeRibbon() }
         let nav = makeNav(), bottom = NSStackView(views: [status, spinner])
         split.isVertical = true; split.dividerStyle = .thin; split.delegate = self
-        preview.isHidden = !defaults.bool(forKey: "preview"); tree.scroll.isHidden = defaults.bool(forKey: "noTree")
-        for (i, v) in [tree.scroll, makeList(), preview].enumerated() { split.addArrangedSubview(v); split.setHoldingPriority(.init(i == 1 ? 200 : 260), forSubviewAt: i) }
+        preview.isHidden = lead != nil || !defaults.bool(forKey: "preview")
+        var parts: [(NSView, Float)] = [(makeList(), 200), (preview, 260)]
+        if lead == nil { tree.scroll.isHidden = defaults.bool(forKey: "noTree"); parts.insert((tree.scroll, 260), at: 0) }
+        for (i, p) in parts.enumerated() { split.addArrangedSubview(p.0); split.setHoldingPriority(.init(p.1), forSubviewAt: i) }
         status.font = .systemFont(ofSize: 12); status.textColor = Theme.dim; status.lineBreakMode = .byTruncatingMiddle
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
         bottom.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
-        let bars: [NSView] = [ribbon, nav, split, bottom]
-        for v in bars { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
-        NSLayoutConstraint.activate(bars.flatMap {
-            [$0.leadingAnchor.constraint(equalTo: root.leadingAnchor), $0.trailingAnchor.constraint(equalTo: root.trailingAnchor)]
-        } + [
-            ribbon.topAnchor.constraint(equalTo: root.topAnchor),
-            nav.topAnchor.constraint(equalTo: ribbon.bottomAnchor), nav.heightAnchor.constraint(equalToConstant: 40),
-            split.topAnchor.constraint(equalTo: nav.bottomAnchor), split.bottomAnchor.constraint(equalTo: bottom.topAnchor),
-            bottom.bottomAnchor.constraint(equalTo: root.bottomAnchor), bottom.heightAnchor.constraint(equalToConstant: 24),
+        func stack(_ bars: [NSView], in box: NSView) {
+            var above = box.topAnchor
+            for v in bars {
+                v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v)
+                NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: box.leadingAnchor), v.trailingAnchor.constraint(equalTo: box.trailingAnchor), v.topAnchor.constraint(equalTo: above)])
+                above = v.bottomAnchor
+            }
+            above.constraint(equalTo: box.bottomAnchor).isActive = true
+        }
+        stack([nav, split, bottom], in: main)
+        stripe.translatesAutoresizingMaskIntoConstraints = false; stripe.isHidden = true; main.addSubview(stripe)
+        NSLayoutConstraint.activate([
+            nav.heightAnchor.constraint(equalToConstant: 40), bottom.heightAnchor.constraint(equalToConstant: 24),
+            stripe.topAnchor.constraint(equalTo: main.topAnchor), stripe.leadingAnchor.constraint(equalTo: main.leadingAnchor), stripe.trailingAnchor.constraint(equalTo: main.trailingAnchor), stripe.heightAnchor.constraint(equalToConstant: 2),
         ])
+        guard lead == nil else { main.setFrameSize(NSSize(width: 420, height: 500)); view = main; return }
+        pair.isVertical = true; pair.dividerStyle = .thin; pair.delegate = self; pair.addArrangedSubview(main)
+        let root = FillView(Theme.window)
+        stack([ribbon, pair], in: root)
         root.setFrameSize(NSSize(width: 1020, height: 660))
         view = root
     }
 
     private func makeRibbon() -> Ribbon {
         typealias B = Ribbon.Button
-        let some = { [unowned self] in !self.selection.isEmpty }, free = { [unowned self] in !self.selection.isEmpty && self.canWrite }
-        let idle = { [unowned self] in self.canWrite }, paste = { [unowned self] in self.canPaste }
+        let some = { [unowned self] in !self.active.selection.isEmpty }, free = { [unowned self] in !self.active.selection.isEmpty && self.active.canWrite }
+        let idle = { [unowned self] in self.active.canWrite }, paste = { [unowned self] in self.active.canPaste }
         let gold = NSColor.pair(0xD9981A, 0xFFD86B), blue = Theme.blue, dim = Theme.dim
         let home: [Ribbon.Group] = [
             .init(title: "Clipboard", parts: [
@@ -132,7 +154,7 @@ public final class ExplorerViewController: NSViewController {
                 .large(B(title: "Copy to", symbol: "folder.badge.person.crop", color: gold, tip: "Copy to another folder", action: #selector(copyTo(_:)), menu: true, on: free)),
                 .large(B(title: "Delete", symbol: "xmark", color: Theme.red, tip: "Move to Trash (⌘⌫)", action: #selector(deleteItems(_:)), on: free)),
                 .large(B(title: "Rename", symbol: "character.cursor.ibeam", color: blue, tip: "Rename (F2)", action: #selector(renameItem(_:)), on: free)),
-                .large(B(title: "Undo", symbol: "arrow.uturn.backward", color: blue, tip: "Undo the last move or rename (⌘Z)", action: #selector(undo(_:)), on: { [unowned self] in !Self.undoLog.isEmpty && !self.busy })),
+                .large(B(title: "Undo", symbol: "arrow.uturn.backward", color: blue, tip: "Undo the last move or rename (⌘Z)", action: #selector(undo(_:)), on: { [unowned self] in !Self.undoLog.isEmpty && !self.active.busy })),
             ]),
             .init(title: "New", parts: [
                 .large(B(title: "New folder", symbol: "folder.badge.plus", color: gold, tip: "New folder (⇧⌘N)", action: #selector(newFolder(_:)), on: idle)),
@@ -143,7 +165,7 @@ public final class ExplorerViewController: NSViewController {
                 .large(B(title: "Properties", symbol: "info.circle", color: dim, tip: "Properties (⌘I)", action: #selector(properties(_:)))),
                 .small([B(title: "Open", symbol: "arrow.up.forward.square", color: blue, tip: "Open (Return)", action: #selector(openSelection(_:)), on: some),
                         B(title: "Open with", symbol: "app.badge", color: blue, tip: "Choose an app", action: #selector(openWithMenu(_:)), menu: true, on: some),
-                        B(title: "Edit", symbol: "pencil", color: dim, tip: "Open in TextEdit", action: #selector(editText(_:)), on: { [unowned self] in self.selection.contains { !$0.isFolder && !$0.isPackage } })]),
+                        B(title: "Edit", symbol: "pencil", color: dim, tip: "Open in TextEdit", action: #selector(editText(_:)), on: { [unowned self] in self.active.selection.contains { !$0.isFolder && !$0.isPackage } })]),
             ]),
             .init(title: "Select", parts: [
                 .small([B(title: "Select all", symbol: "checklist", color: blue, tip: "Select all (⌘A)", action: #selector(selectAllItems(_:))),
@@ -159,16 +181,17 @@ public final class ExplorerViewController: NSViewController {
             ]),
             .init(title: "Compress", parts: [
                 .large(B(title: "Zip", symbol: "doc.zipper", color: gold, tip: "Put into a zip file", action: #selector(zipItems(_:)), on: free)),
-                .large(B(title: "Extract", symbol: "shippingbox", color: gold, tip: "Unpack into a new folder", action: #selector(unzipItems(_:)), on: { [unowned self] in !self.busy && !self.zips.isEmpty })),
+                .large(B(title: "Extract", symbol: "shippingbox", color: gold, tip: "Unpack into a new folder", action: #selector(unzipItems(_:)), on: { [unowned self] in !self.active.busy && !self.active.zips.isEmpty })),
             ]),
         ]
         func view(_ l: Layout, _ title: String, _ symbol: String, _ a: Selector) -> Ribbon.Part {
-            .large(B(title: title, symbol: symbol, color: blue, tip: title, action: a, lit: { [unowned self] in self.layout == l }))
+            .large(B(title: title, symbol: symbol, color: blue, tip: title, action: a, lit: { [unowned self] in self.active.layout == l }))
         }
         let look: [Ribbon.Group] = [
             .init(title: "Panes", parts: [
                 .large(B(title: "Navigation", symbol: "sidebar.left", color: blue, tip: "Show or hide the folder tree", action: #selector(toggleTree(_:)), lit: { [unowned self] in !self.tree.scroll.isHidden })),
-                .large(B(title: "Preview", symbol: "sidebar.right", color: blue, tip: "Show or hide the preview", action: #selector(togglePreview(_:)), lit: { [unowned self] in !self.preview.isHidden })),
+                .large(B(title: "Preview", symbol: "sidebar.right", color: blue, tip: "Show or hide the preview", action: #selector(togglePreview(_:)), lit: { [unowned self] in !self.active.preview.isHidden })),
+                .large(B(title: "Two folders", symbol: "rectangle.split.2x1", color: blue, tip: "Two folders side by side (⇧⌘D)", action: #selector(togglePair(_:)), lit: { [unowned self] in self.second != nil })),
             ]),
             .init(title: "Layout", parts: [
                 view(.large, "Large icons", "square.grid.2x2", #selector(largeIcons(_:))), view(.medium, "Medium icons", "square.grid.3x3", #selector(mediumIcons(_:))),
@@ -176,14 +199,17 @@ public final class ExplorerViewController: NSViewController {
             ]),
             .init(title: "Current view", parts: [
                 .large(B(title: "Sort by", symbol: "arrow.up.arrow.down", color: blue, tip: "Sort by", action: #selector(sortMenu(_:)), menu: true)),
-                .small([B(title: "Fit columns", symbol: "arrow.left.and.right", color: dim, tip: "Make all columns fit their contents", action: #selector(fitColumns(_:)), on: { [unowned self] in self.layout == .details }),
+                .small([B(title: "Fit columns", symbol: "arrow.left.and.right", color: dim, tip: "Make all columns fit their contents", action: #selector(fitColumns(_:)), on: { [unowned self] in self.active.layout == .details }),
                         B(title: "Refresh", symbol: "arrow.clockwise", color: dim, tip: "Refresh (F5)", action: #selector(refresh(_:)))]),
             ]),
+            .init(title: "Disk", parts: [
+                .large(B(title: "Folder sizes", symbol: "chart.bar.xaxis", color: blue, tip: "What takes the space in this folder, largest first", action: #selector(folderSizes(_:)))),
+            ]),
             .init(title: "Show/hide", parts: [
-                .large(B(title: "Hidden items", symbol: "eye", color: blue, tip: "Show or hide hidden items (⇧⌘.)", action: #selector(toggleHidden(_:)), lit: { [unowned self] in self.showHidden })),
+                .large(B(title: "Hidden items", symbol: "eye", color: blue, tip: "Show or hide hidden items (⇧⌘.)", action: #selector(toggleHidden(_:)), lit: { [unowned self] in self.active.showHidden })),
             ]),
         ]
-        let r = Ribbon(file: #selector(fileMenu(_:)), target: self, tabs: [("Home", home), ("Share", share), ("View", look)])
+        let r = Ribbon(file: #selector(fileMenu(_:)), target: relay, tabs: [("Home", home), ("Share", share), ("View", look)])
         r.isFolded = defaults.bool(forKey: "folded")
         r.onFold = { [unowned self] in self.defaults.set($0, forKey: "folded") }
         return r
@@ -208,12 +234,15 @@ public final class ExplorerViewController: NSViewController {
             arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in !self.isComputer },
             pathBar,
             arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true },
-            filter,
-        ])
+            filter, narrowButton,
+        ] + (lead == nil ? [] : [arrow("xmark", "Close this side", "Close this side (⇧⌘D)", #selector(togglePair(_:))) { true }]))
         bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[3])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        filter.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 120); filterWidth.isActive = true
+        narrowButton.target = self; narrowButton.action = #selector(narrowMenu(_:)); narrowButton.refusesFirstResponder = true; narrowButton.setAccessibilityLabel("Search filters")
+        narrowButton.widthAnchor.constraint(equalToConstant: 28).isActive = true; narrowButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        buttons.append((narrowButton, { [unowned self] in !self.isComputer }))
         return bar
     }
 
@@ -279,7 +308,7 @@ public final class ExplorerViewController: NSViewController {
     private func showLayout() {
         listScroll.isHidden = isComputer || layout != .details; iconScroll.isHidden = isComputer || layout == .details; pageScroll.isHidden = !isComputer
         if layout != .details { (icons.collectionViewLayout as? NSCollectionViewFlowLayout)?.itemSize = NSSize(width: layout.iconSize + (layout == .large ? 30 : 52), height: layout.iconSize + 46) }
-        icons.reloadData(); page.reload(); syncIcons(); focusList(); ribbon.update()
+        icons.reloadData(); page.reload(); syncIcons(); focusList(); ribbon?.update()
     }
     private func syncIcons() {
         guard !syncing else { return }
@@ -296,11 +325,12 @@ public final class ExplorerViewController: NSViewController {
     @objc func mediumIcons(_ sender: Any?) { layout = .medium }
     @objc func largeIcons(_ sender: Any?) { layout = .large }
     @objc func toggleTree(_ sender: Any?) {
+        if let l = lead { l.toggleTree(sender); return }
         tree.scroll.isHidden.toggle(); defaults.set(tree.scroll.isHidden, forKey: "noTree")
-        placeDividers(); ribbon.update()
+        placeDividers(); ribbon?.update()
     }
     @objc func togglePreview(_ sender: Any?) {
-        preview.isHidden.toggle(); defaults.set(!preview.isHidden, forKey: "preview")
+        preview.isHidden.toggle(); if lead == nil { defaults.set(!preview.isHidden, forKey: "preview") }
         placeDividers(); update()
     }
     @objc func fitColumns(_ sender: Any?) {
@@ -313,20 +343,36 @@ public final class ExplorerViewController: NSViewController {
     private func placeDividers() {
         splitReady = false; split.adjustSubviews()
         let tree_ = defaults.double(forKey: "treeWidth"), side = defaults.double(forKey: "previewWidth")
-        if !tree.scroll.isHidden { split.setPosition(tree_ > 0 ? tree_ : 230, ofDividerAt: 0) }
-        if !preview.isHidden { split.setPosition(split.bounds.width - (side > 0 ? side : 280), ofDividerAt: 1) }
+        if lead == nil, !tree.scroll.isHidden { split.setPosition(tree_ > 0 ? tree_ : 230, ofDividerAt: 0) }
+        if !preview.isHidden { split.setPosition(split.bounds.width - (side > 0 ? side : 280), ofDividerAt: lead == nil ? 1 : 0) }
         splitReady = true
     }
     public override func viewDidLayout() {
         super.viewDidLayout()
         if !splitReady, split.bounds.width > 300 { placeDividers() }
+        if second != nil, !pairReady, pair.bounds.width > 300 {
+            // The tree belongs to the left side, so both lists get the same room.
+            let t = tree.scroll.isHidden ? 0 : tree.scroll.frame.width
+            pairReady = true; pair.setPosition(t + (pair.bounds.width - t) / 2, ofDividerAt: 0)
+        }
         tree.fit()
     }
 
     public override func viewDidLoad() {
         super.viewDidLoad()
+        if lead == nil { wireTree() }
+        let ws = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            ws.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowActive(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(transfersChanged), name: Transfers.changed, object: nil)
+        showLayout(); load(select: nil, keep: false)
+        if let u = pending { pending = nil; addSecond(u) }
+    }
+    private func wireTree() {
         tree.drops = self; tree.showHidden = showHidden
-        tree.onOpen = { [unowned self] in self.open($0, focusList: false) }
+        tree.onOpen = { [unowned self] in self.active.open($0, focusList: false) }
         tree.onEject = { [unowned self] in self.eject($0) }
         tree.onMenu = { [unowned self] in self.fillTreeMenu($0, $1) }
         tree.onNode = { [unowned self] in
@@ -337,17 +383,57 @@ public final class ExplorerViewController: NSViewController {
             default: break
             }
         }
-        let ws = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
-            ws.addObserver(self, selector: #selector(disksChanged), name: name, object: nil)
-        }
-        NotificationCenter.default.addObserver(self, selector: #selector(windowActive(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
-        showLayout(); load(select: nil, keep: false)
     }
-    public override func viewDidAppear() { super.viewDidAppear(); showTitle(); focusList() }
+    public override func viewDidAppear() {
+        super.viewDidAppear()
+        guard lead == nil else { return }
+        // Whichever side has the keyboard is the one that ribbon, tree and menus act on.
+        focusWatch = view.window?.observe(\.firstResponder) { [weak self] w, _ in self?.focusMoved(w.firstResponder) }
+        showTitle(); active.focusList()
+    }
+    public override func viewWillDisappear() { super.viewWillDisappear(); focusWatch = nil }
+
+    // MARK: Two folders side by side
+    var active: ExplorerViewController { if let l = lead { return l.active }; return secondActive ? second ?? self : self }
+    var isActive: Bool { active === self }
+    var partner: ExplorerViewController? { lead ?? second }
+    var both: [ExplorerViewController] { let l = lead ?? self; return [l] + (l.second.map { [$0] } ?? []) }
+    /// The folder of the other side, also while this tab was not looked at yet.
+    var otherFolder: URL? { get { second?.folder ?? pending } set { if isViewLoaded { newValue.map(addSecond) } else { pending = newValue } } }
+
+    @objc func togglePair(_ sender: Any?) {
+        if let l = lead { l.togglePair(sender); return }
+        if second != nil { removeSecond() } else { addSecond(folder); secondActive = true }
+        active.focusList()
+    }
+    @objc func otherSide(_ sender: Any?) { partner?.focusList() }
+    private func addSecond(_ url: URL) {
+        guard second == nil else { return }
+        let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
+        v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
+        second = v; addChild(v); pairReady = false; filterWidth.constant = 120
+        pair.addArrangedSubview(v.view); view.needsLayout = true; markSide(); showTitle()
+    }
+    private func removeSecond() {
+        guard let v = second else { return }
+        if v.renaming != nil { view.window?.makeFirstResponder(nil) }
+        secondActive = false; second = nil; v.lead = nil
+        v.view.removeFromSuperview(); v.removeFromParent()
+        filterWidth.constant = 200; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
+    }
+    private func focusMoved(_ r: NSResponder?) {
+        guard let s = second, let v = r as? NSView else { return }
+        if v.isDescendant(of: s.view) { secondActive = true } else if v.isDescendant(of: main), !v.isDescendant(of: tree.scroll) { secondActive = false }
+    }
+    private func activeChanged() {
+        guard isViewLoaded else { return }
+        markSide(); tree.reveal(active.folder); showTitle(); ribbon?.update()
+        if QLPreviewPanel.sharedPreviewPanelExists(), let p = QLPreviewPanel.shared(), p.isVisible { p.updateController() }
+    }
+    private func markSide() { for v in both { v.stripe.isHidden = second == nil || !v.isActive } }
 
     @objc private func disksChanged() {
-        tree.reloadPlaces()
+        if lead == nil { tree.reloadPlaces() }
         if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) } else if isComputer { reloadSoon() }
     }
     @objc private func windowActive(_ note: Notification) { if note.object as? NSWindow === view.window { reloadSoon() } }
@@ -364,7 +450,7 @@ public final class ExplorerViewController: NSViewController {
         let same = url.path == folder.path, wasComputer = isComputer
         folder = url
         if wasComputer != isComputer { showLayout() }
-        if !same { clearSearch() } else if !filter.stringValue.isEmpty { search(after: 0) }
+        if !same { clearSearch() } else if isSearching { search(after: 0) }
         if !isComputer { Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0) }; Self.recent = Array(Self.recent.prefix(12))
         defaults.set(url.path, forKey: "folder")
         load(select: select, keep: same)
@@ -411,7 +497,7 @@ public final class ExplorerViewController: NSViewController {
                 case .failure(let error): self.all = []; self.failedToRead = true; self.message.stringValue = Self.explain(error)
                 }
                 self.arrange(select: select)
-                keep ? self.tree.refresh(current: dir) : self.tree.reveal(dir)
+                if keep { self.tree.refresh(current: self.active.folder) } else if self.isActive { self.tree.reveal(dir) }
             }
         }
     }
@@ -419,11 +505,17 @@ public final class ExplorerViewController: NSViewController {
     private(set) var tabTitle = "", tabIcon: NSImage?
     var onTitle: () -> Void = {}
     func showTitle() {
-        let root = Place.root(of: folder, in: tree.places), name = root.url.path == folder.path ? root.title : folder.lastPathComponent
-        tabTitle = isComputer ? name : folder.path; tabIcon = root.url.path == folder.path ? root.icon : Theme.folder
+        if let l = lead { l.showTitle(); return }
+        func root(_ u: URL) -> Place { Place.root(of: u, in: tree.places) }
+        func short(_ u: URL) -> String { let r = root(u); return r.url.path == u.path ? r.title : u.lastPathComponent }
+        if let other = otherFolder {
+            tabTitle = "\(short(folder))  |  \(short(other))"; tabIcon = Theme.symbol("rectangle.split.2x1", 13, Theme.blue)
+        } else {
+            tabTitle = isComputer ? short(folder) : folder.path; tabIcon = root(folder).url.path == folder.path ? root(folder).icon : Theme.folder
+        }
         onTitle()
         guard isViewLoaded, let w = view.window else { return }
-        w.title = "\(name) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
+        w.title = "\(short(active.folder)) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
     }
     func arrange(select: [String]? = nil) {
         let paths = Set(select?.map { Files.child(folder, $0).path } ?? selection.map(\.url.path))
@@ -431,7 +523,7 @@ public final class ExplorerViewController: NSViewController {
         table.tableColumn(withIdentifier: .init("where"))?.isHidden = found == nil
         let text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         items = isComputer ? all.filter { text.isEmpty || $0.name.localizedStandardContains(text) } // in the order of the tree
-            : Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: text)
+            : Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: text, narrow: narrow)
         table.reloadData(); icons.reloadData(); page.reload()
         let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) || isComputer && select?.contains(items[$0].name) == true })
         table.selectRowIndexes(rows, byExtendingSelection: false)
@@ -441,7 +533,7 @@ public final class ExplorerViewController: NSViewController {
             if layout != .details, !isComputer { icons.layoutSubtreeIfNeeded(); icons.scrollToItems(at: [IndexPath(item: first, section: 0)], scrollPosition: .nearestHorizontalEdge) }
         }
         let failed = !message.stringValue.isEmpty && message.tag == 0 && all.isEmpty && message.stringValue.isEmpty == false && failedToRead
-        if !failed { message.stringValue = filter.stringValue.isEmpty ? Self.empty : searching ? "Searching…" : "No items match your search." }
+        if !failed { message.stringValue = !isSearching ? Self.empty : searching ? "Searching…" : "No items match your search." }
         message.isHidden = !items.isEmpty
         update()
     }
@@ -461,13 +553,19 @@ public final class ExplorerViewController: NSViewController {
 
     // MARK: Search. The open folder answers at once, the folders below it follow.
     // Relative paths keep results below the folder as it was opened, also through a link.
-    @objc func filterChanged(_ sender: Any?) { stopSearch(); arrange(); if !filter.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { search(after: 0.3) } }
+    @objc func filterChanged(_ sender: Any?) { stopSearch(); arrange(); if isSearching { search(after: 0.3) } }
+    var isSearching: Bool { narrow.isOn || !filter.stringValue.trimmingCharacters(in: .whitespaces).isEmpty }
+    @objc func narrowMenu(_ sender: Any?) { drop(narrow.menu(self, #selector(narrowPicked(_:))), below: sender) }
+    @objc func narrowPicked(_ i: NSMenuItem) { if let f = i.representedObject as? SearchFilter { narrow = f; showNarrow(); filterChanged(nil) } }
+    private func showNarrow() {
+        narrowButton.isLit = narrow.isOn; narrowButton.toolTip = narrow.isOn ? "Only: " + narrow.words : "Search by kind, date or size"
+    }
     private func stopSearch() { searchId += 1; searchTimer?.invalidate(); found = nil; if searching { searching = false; spinner.stopAnimation(nil) } }
-    func clearSearch() { filter.stringValue = ""; stopSearch() }
+    func clearSearch() { filter.stringValue = ""; narrow = SearchFilter(); showNarrow(); stopSearch() }
     private func search(after delay: TimeInterval) {
         guard !isComputer else { return }
         searchId += 1; searchTimer?.invalidate()
-        let id = searchId, dir = folder, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
+        let id = searchId, dir = folder, narrow = self.narrow, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         searching = true; spinner.startAnimation(nil); update()
         searchTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -485,14 +583,20 @@ public final class ExplorerViewController: NSViewController {
                 let walk = FileManager.default.enumerator(at: Files.real(dir), includingPropertiesForKeys: nil, options: options)
                 while !stop, hits.count < 5000 {
                     guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
-                    if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.child(dir, url.relativePath))) }
+                    if text.isEmpty || url.lastPathComponent.localizedStandardContains(text) {
+                        let i = Files.item(Files.child(dir, url.relativePath)); if narrow.matches(i) { hits.append(i) }
+                    }
                     if Date().timeIntervalSince(shown) > 0.4 { shown = Date(); send(false) }
                 }
                 if !stop { send(true) }
             }
         }
     }
-    @objc func toggleHidden(_ sender: Any?) { showHidden.toggle(); tree.showHidden = showHidden; arrange(); tree.refresh(current: folder) }
+    @objc func toggleHidden(_ sender: Any?) {
+        let on = !showHidden
+        for v in both { v.showHidden = on; if v.isViewLoaded { v.arrange() } }
+        tree.showHidden = on; tree.refresh(current: active.folder)
+    }
 
     /// Follows changes that other apps make in the open folder.
     private func watch(_ dir: URL) {
@@ -519,12 +623,15 @@ public final class ExplorerViewController: NSViewController {
 
     func update() {
         for (b, on) in buttons { b.isEnabled = on() }
-        ribbon.update()
+        ribbon?.update()
         if !preview.isHidden {
             let one = selection.count == 1 ? selection[0].url : nil
             if (preview.previewItem as? NSURL) as URL? != one { preview.previewItem = one.map { $0 as NSURL } }
         }
-        updateQuickLook()
+        updateQuickLook(); showStatus()
+    }
+    @objc private func transfersChanged() { showStatus() }
+    private func showStatus() {
         guard !busy else { return }
         let s = selection, away = found == nil ? all.count - items.count : 0
         func count(_ n: Int) -> String { n == 1 ? "1 item" : "\(n) items" }
@@ -535,6 +642,7 @@ public final class ExplorerViewController: NSViewController {
             if size > 0 { text += "     " + Self.size(size) }
         }
         if searching { text += "     Searching…" }
+        if let w = Transfers.shared.words { text += "     " + w }
         status.stringValue = note ?? text
     }
     static func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
@@ -656,14 +764,22 @@ extension ExplorerViewController: DropHandler {
 }
 
 extension ExplorerViewController: NSSplitViewDelegate {
-    public func splitView(_ v: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { i == 0 ? 110 : p + 200 }
-    public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { p - (i == 0 ? 200 : 120) }
+    public func splitView(_ v: NSSplitView, constrainMinCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { v === pair ? 330 : lead == nil && i == 0 ? 110 : p + 200 }
+    public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { v === pair ? p - 310 : p - (lead == nil && i == 0 ? 200 : 120) }
     public func splitView(_ v: NSSplitView, shouldAdjustSizeOfSubview sub: NSView) -> Bool { sub !== tree.scroll && sub !== preview }
     public func splitViewDidResizeSubviews(_ note: Notification) {
         tree.fit()
         // Only a drag of the divider carries its index.
-        guard note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
+        guard lead == nil, note.object as? NSSplitView === split, note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
         if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }
         if !preview.isHidden { defaults.set(Double(preview.frame.width), forKey: "previewWidth") }
     }
+}
+
+/// Passes what the ribbon does to the side that is active.
+final class Relay: NSObject {
+    private unowned let owner: ExplorerViewController
+    init(_ owner: ExplorerViewController) { self.owner = owner }
+    override func responds(to s: Selector!) -> Bool { super.responds(to: s) || owner.responds(to: s) }
+    override func forwardingTarget(for s: Selector!) -> Any? { owner.active }
 }

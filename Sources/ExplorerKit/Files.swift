@@ -75,10 +75,10 @@ enum Files {
     }
 
     /// Folders always come first, whatever the column.
-    static func arrange(_ items: [FileItem], by sort: Sorting, showHidden: Bool, filter: String) -> [FileItem] {
+    static func arrange(_ items: [FileItem], by sort: Sorting, showHidden: Bool, filter: String, narrow: SearchFilter = SearchFilter()) -> [FileItem] {
         let filter = filter.trimmingCharacters(in: .whitespaces)
         return items
-            .filter { (showHidden || !$0.isHidden) && (filter.isEmpty || $0.name.localizedStandardContains(filter)) }
+            .filter { (showHidden || !$0.isHidden) && (filter.isEmpty || $0.name.localizedStandardContains(filter)) && narrow.matches($0) }
             .sorted { a, b in
                 if a.isFolder != b.isFolder { return a.isFolder }
                 var order = ComparisonResult.orderedSame
