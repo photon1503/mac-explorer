@@ -1,9 +1,14 @@
 import AppKit
+import CryptoKit
 
 /// Looks for a newer release on GitHub once a day, and installs it after a yes.
 final class Updater: NSObject {
     static let shared = Updater()
-    static let id = "com.photon1503.simple-explorer", releases = "https://github.com/photon1503/mac-explorer/releases"
+    static let id = "com.photon1503.simple-explorer"
+    /// The tests in CI put another address into their copy of the app. The signature is needed from there too.
+    static let releases = Bundle.main.object(forInfoDictionaryKey: "UpdateSource") as? String ?? "https://github.com/photon1503/mac-explorer/releases"
+    /// Releases carry the public half of the key they are signed with; an own build has none and does not update itself.
+    static let key = (Bundle.main.object(forInfoDictionaryKey: "UpdateKey") as? String).flatMap { Data(base64Encoded: $0) }
     /// The version of this app; empty where the code runs in something else, such as a test.
     static var version = Bundle.main.bundleIdentifier == id ? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" : ""
 
@@ -18,18 +23,19 @@ final class Updater: NSObject {
     static func isNewer(_ a: String, than b: String) -> Bool { a.compare(b, options: .numeric) == .orderedDescending }
     /// "1.2" from https://github.com/…/releases/tag/v1.2, where "latest" leads to.
     static func version(in url: URL) -> String? {
-        guard url.scheme == "https", url.absoluteString.hasPrefix(releases + "/tag/v") else { return nil }
+        guard url.absoluteString.hasPrefix(releases + "/tag/v") else { return nil }
         let v = String(url.lastPathComponent.dropFirst())
         return v.range(of: #"^\d+(\.\d+)*$"#, options: .regularExpression) != nil ? v : nil
     }
 
     func start() {
-        guard !Self.version.isEmpty else { return }
+        guard !Self.version.isEmpty, Self.key != nil else { return }
         checkIfDue()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.checkIfDue() }
         timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in self?.checkIfDue() }
     }
     private func checkIfDue() {
-        guard isAutomatic, Date().timeIntervalSince(defaults.object(forKey: "updateCheck") as? Date ?? .distantPast) > 86400 else { return }
+        guard isAutomatic, NSApp.isActive, Date().timeIntervalSince(defaults.object(forKey: "updateCheck") as? Date ?? .distantPast) > 86400 else { return }
         check(quiet: true)
     }
 
@@ -69,13 +75,17 @@ final class Updater: NSObject {
     }
 
     private func install(_ new: String) {
+        guard let key = Self.key else { tell("This copy cannot update itself.", "It was built without the key that proves where an update comes from.", page: true); return }
         guard !isBusy() else { tell("Files are still being copied or moved.", "Install the update when that is done."); return }
         working = true; say("Downloading version \(new)…")
         let app = Bundle.main.bundleURL
-        URLSession.shared.downloadTask(with: URL(string: Self.releases + "/download/v\(new)/SimpleExplorer.zip")!) { file, answer, error in
+        let zip = URL(string: Self.releases + "/download/v\(new)/SimpleExplorer.zip")!
+        URLSession.shared.downloadTask(with: zip) { file, answer, error in
             let result = Result<Void, Error> {
                 if let error = error { throw error }
                 guard let file = file, (answer as? HTTPURLResponse)?.statusCode == 200 else { throw OperationError("The download is not there. Try again later.") }
+                guard let proof = try? Data(contentsOf: zip.appendingPathExtension("sig")), Self.isSigned(try Data(contentsOf: file), proof, key: key)
+                else { throw OperationError("The download has no valid signature, so it may not come from the maker of Simple Explorer. Nothing was changed.") }
                 try Self.replace(app, with: file, version: new)
             }
             DispatchQueue.main.async {
@@ -86,6 +96,12 @@ final class Updater: NSObject {
                 }
             }
         }.resume()
+    }
+
+    /// ECDSA with P-256 and SHA-256, as "openssl dgst -sha256 -sign" makes it.
+    static func isSigned(_ data: Data, _ proof: Data, key: Data) -> Bool {
+        guard let k = try? P256.Signing.PublicKey(derRepresentation: key), let s = try? P256.Signing.ECDSASignature(derRepresentation: proof) else { return false }
+        return k.isValidSignature(s, for: data)
     }
 
     /// Unpacks the download beside the app, checks it, and only then puts it in the app's place.

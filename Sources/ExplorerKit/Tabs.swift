@@ -12,11 +12,17 @@ final class TabsController: NSViewController {
     var mayClose: ([ExplorerViewController]) -> Bool = { _ in true }
     var moveOut: (ExplorerViewController) -> Void = { _ in }
 
-    init(_ first: ExplorerViewController) {
+    /// Tabs, folders or their order have changed.
+    var onChange: () -> Void = {}
+
+    convenience init(_ first: ExplorerViewController) { self.init([first], current: 0) }
+    /// Tabs load their folder only once they are looked at.
+    init(_ list: [ExplorerViewController], current i: Int) {
         super.init(nibName: nil, bundle: nil)
         strip.owner = self
         _ = view
-        add(first)
+        list.forEach { insert($0, at: tabs.count) }
+        select(list[i])
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -40,10 +46,15 @@ final class TabsController: NSViewController {
     override func viewDidAppear() { super.viewDidAppear(); strip.needsLayout = true }
 
     func add(_ vc: ExplorerViewController) {
-        tabs.insert(vc, at: current.flatMap(index).map { $0 + 1 } ?? tabs.count)
-        addChild(vc); vc.onTitle = { [weak self] in self?.strip.reload() }
+        insert(vc, at: current.flatMap(index).map { $0 + 1 } ?? tabs.count)
         select(vc)
     }
+    private func insert(_ vc: ExplorerViewController, at i: Int) {
+        tabs.insert(vc, at: i); addChild(vc)
+        vc.onTitle = { [weak self] in self?.changed() }
+        vc.showTitle()
+    }
+    private func changed() { strip.reload(); onChange() }
     func open(_ folder: URL?) { add(make(folder)) }
     func index(_ vc: ExplorerViewController) -> Int? { tabs.firstIndex { $0 === vc } }
 
@@ -57,11 +68,11 @@ final class TabsController: NSViewController {
                                      v.leadingAnchor.constraint(equalTo: body.leadingAnchor), v.trailingAnchor.constraint(equalTo: body.trailingAnchor)])
         vc.showTitle(); vc.focusList(); vc.reloadSoon()
         if QLPreviewPanel.sharedPreviewPanelExists(), let p = QLPreviewPanel.shared(), p.isVisible { p.updateController() }
-        strip.reload()
+        changed()
     }
     func move(_ vc: ExplorerViewController, to i: Int) {
         guard let from = index(vc), tabs.indices.contains(i), from != i else { return }
-        tabs.remove(at: from); tabs.insert(vc, at: i); strip.reload()
+        tabs.remove(at: from); tabs.insert(vc, at: i); changed()
     }
     /// The last tab closes the window.
     func close(_ vc: ExplorerViewController) {
@@ -71,7 +82,7 @@ final class TabsController: NSViewController {
     private func remove(_ vc: ExplorerViewController) {
         guard let i = index(vc), tabs.count > 1 else { return }
         if vc === current { select(tabs[i + 1 < tabs.count ? i + 1 : i - 1]) }
-        tabs.remove(at: i); vc.onTitle = {}; vc.removeFromParent(); strip.reload()
+        tabs.remove(at: i); vc.onTitle = {}; vc.removeFromParent(); changed()
     }
 
     @objc func newTab(_ sender: Any?) { open(current?.folder) }
@@ -243,5 +254,5 @@ final class TabView: NSView, Hovers {
     }
     override func draggingUpdated(_ info: NSDraggingInfo) -> NSDragOperation { vc.dropOperation(info, to: vc.folder) }
     override func draggingExited(_ info: NSDraggingInfo?) { spring?.invalidate() }
-    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { spring?.invalidate(); return vc.performDrop(info, to: vc.folder) }
+    override func performDragOperation(_ info: NSDraggingInfo) -> Bool { spring?.invalidate(); _ = vc.view; return vc.performDrop(info, to: vc.folder) }
 }

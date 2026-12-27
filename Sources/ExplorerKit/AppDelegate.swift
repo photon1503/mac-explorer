@@ -9,15 +9,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         NSApp.mainMenu = Self.menu()
         // A folder given on the command line opens instead of the last one.
         let given = CommandLine.arguments.dropFirst().first { $0.hasPrefix("/") }
-        openWindow(given.map { URL(fileURLWithPath: $0) })
-        NSApp.activate(ignoringOtherApps: true)
+        if let given = given { openWindow(URL(fileURLWithPath: given)) } else if !LoginItem.startedUs { restore() }
+        if !windows.isEmpty { NSApp.activate(ignoringOtherApps: true) }
+        HotKey.shared.onPress = { [unowned self] in self.comeForward() }
+        HotKey.shared.update()
         let updater = Updater.shared
         updater.isBusy = { [unowned self] in self.explorers.contains(where: \.busy) }
         updater.say = { [unowned self] text in self.explorers.forEach { $0.note = text } }
         // "--install-update" is the same as agreeing to the question.
         if CommandLine.arguments.contains("--install-update") { updater.check(agreed: true) } else { updater.start() }
     }
-    public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+    public func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { false } // the shortcut needs the app
+    public func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows some: Bool) -> Bool {
+        if !some { comeForward() }
+        return some
+    }
+    public func applicationWillTerminate(_ note: Notification) { if !windows.isEmpty { save() } }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     private func tabs(_ w: NSWindow?) -> TabsController? { w?.contentViewController as? TabsController }
@@ -26,17 +33,55 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     func openWindow(_ folder: URL?, tabOf parent: NSWindow? = nil) {
         if let t = tabs(parent) { t.open(folder) } else { openWindow(ExplorerViewController(folder: folder)) }
     }
-    private func openWindow(_ vc: ExplorerViewController) {
-        let t = TabsController(vc), w = TabsController.window(t)
+    private func openWindow(_ vc: ExplorerViewController) { openWindow(TabsController(vc)) }
+    private func openWindow(_ t: TabsController, frame: String? = nil) {
+        let w = TabsController.window(t)
         t.mayClose = { [unowned self] in self.mayStop($0) }
         t.moveOut = { [unowned self] in self.openWindow($0) }
-        w.delegate = self; w.isRestorable = false
+        t.onChange = { [weak self] in self?.saveSoon() }
+        w.isRestorable = false
         w.contentMinSize = NSSize(width: 720, height: 380)
         w.setContentSize(NSSize(width: 1020, height: 700)); w.center()
-        if windows.isEmpty { w.setFrameAutosaveName("main") }
-        else if let last = windows.last { w.setFrame(last.frame.offsetBy(dx: 24, dy: -24), display: false) }
+        let old = NSRectFromString(frame ?? SavedWindow.load(defaults).first?.frame ?? "")
+        if frame == nil, let last = windows.last { w.setFrame(last.frame.offsetBy(dx: 24, dy: -24), display: false) }
+        else if old.width > 0, NSScreen.screens.contains(where: { $0.visibleFrame.intersection(old).width > 100 }) { w.setFrame(old, display: false) }
+        else { w.setFrameUsingName("main") } // as version 1.2 kept it
+        w.delegate = self
         windows.append(w); w.makeKeyAndOrderFront(nil); t.current?.showTitle(); t.current?.focusList()
     }
+
+    // MARK: Windows and tabs of the last time
+    let defaults = UserDefaults.standard
+    private var saveTimer: Timer?
+    private func restore() {
+        for s in SavedWindow.load(defaults) {
+            let f = s.folders
+            if !f.urls.isEmpty { openWindow(TabsController(f.urls.map { ExplorerViewController(folder: $0) }, current: f.current), frame: s.frame) }
+        }
+        if windows.isEmpty { openWindow(nil) }
+    }
+    private func saveSoon() {
+        guard saveTimer == nil else { return }
+        saveTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.saveTimer = nil
+            if !self.windows.isEmpty { self.save() }
+        }
+    }
+    private func save() {
+        SavedWindow.save(windows.compactMap { w in tabs(w).map { SavedWindow(tabs: $0.tabs.map(\.folder.path), current: $0.current.flatMap($0.index) ?? 0, frame: NSStringFromRect(w.frame)) } }, defaults)
+    }
+    public func windowDidMove(_ note: Notification) { saveSoon() }
+    public func windowDidResize(_ note: Notification) { saveSoon() }
+
+    /// Shows the app; without a window it opens the tabs of the last one.
+    private func comeForward() {
+        if windows.isEmpty { restore() }
+        else if !windows.contains(where: { $0.isVisible && !$0.isMiniaturized }) { NSApp.unhide(nil); if windows.allSatisfy(\.isMiniaturized) { windows.last?.deminiaturize(nil) } }
+        NSApp.activate(ignoringOtherApps: true)
+        if tabs(NSApp.keyWindow) == nil { (windows.first { $0.isMainWindow } ?? windows.last)?.makeKeyAndOrderFront(nil) }
+    }
+
     @objc func newWindow(_ sender: Any?) { openWindow(front?.current?.folder) }
     @objc func newTab(_ sender: Any?) { if let t = front { t.newTab(sender) } else { newWindow(sender) } }
     /// Closes the tab, or a window without tabs such as About.
@@ -45,8 +90,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc func checkForUpdates(_ sender: Any?) { Updater.shared.check() }
     @objc func toggleAutoUpdate(_ sender: Any?) { Updater.shared.isAutomatic.toggle() }
+    @objc func toggleHotKey(_ sender: Any?) { HotKey.shared.isOn.toggle() }
+    @objc func toggleLogin(_ sender: Any?) {
+        do { try LoginItem.toggle() } catch { NSAlert(error: error).runModal() }
+    }
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleAutoUpdate(_:)) { item.state = Updater.shared.isAutomatic ? .on : .off }
+        if item.action == #selector(toggleHotKey(_:)) { item.state = HotKey.shared.isOn ? .on : .off }
+        if item.action == #selector(toggleLogin(_:)) { item.state = LoginItem.isOn ? .on : .off; return LoginItem.isAvailable }
         return true
     }
 
@@ -58,7 +109,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return a.runModal() == .alertSecondButtonReturn
     }
     public func windowShouldClose(_ w: NSWindow) -> Bool { mayStop(tabs(w)?.tabs ?? []) }
-    public func windowWillClose(_ note: Notification) { windows.removeAll { $0 === note.object as? NSWindow } }
+    public func windowWillClose(_ note: Notification) {
+        if windows.count == 1 { save() } // the last window comes back at the next start
+        windows.removeAll { $0 === note.object as? NSWindow }
+        if !windows.isEmpty { save() }
+    }
     public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply { mayStop(explorers) ? .terminateNow : .terminateCancel }
 
     static func menu() -> NSMenu {
@@ -76,6 +131,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("Simple Explorer", [
             ("About Simple Explorer", #selector(showAbout(_:)), "", []), nil,
             ("Check for Updates…", #selector(checkForUpdates(_:)), "", []), ("Check for Updates Automatically", #selector(toggleAutoUpdate(_:)), "", []), nil,
+            ("Open from Any App with ⌃⌘E", #selector(toggleHotKey(_:)), "", []), ("Start at Login", #selector(toggleLogin(_:)), "", []), nil,
             ("Hide Simple Explorer", #selector(NSApplication.hide(_:)), "h", .command),
             ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), nil,
             ("Quit Simple Explorer", #selector(NSApplication.terminate(_:)), "q", .command),

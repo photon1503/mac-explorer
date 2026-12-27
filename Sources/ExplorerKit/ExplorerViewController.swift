@@ -56,7 +56,7 @@ public final class ExplorerViewController: NSViewController {
     var sort: Sorting
     let promiseQueue = OperationQueue()
     /// Said in the status bar while a server or disk takes its time.
-    var note: String? { didSet { note == nil ? (busy || searching ? () : spinner.stopAnimation(nil)) : spinner.startAnimation(nil); update() } }
+    var note: String? { didSet { guard isViewLoaded else { return }; note == nil ? (busy || searching ? () : spinner.stopAnimation(nil)) : spinner.startAnimation(nil); update() } }
     var connecting: Set<URL> = []
     var moveToTrash: (URL) throws -> Void = Operations.trash
     // Tests replace these.
@@ -422,7 +422,7 @@ public final class ExplorerViewController: NSViewController {
         let root = Place.root(of: folder, in: tree.places), name = root.url.path == folder.path ? root.title : folder.lastPathComponent
         tabTitle = isComputer ? name : folder.path; tabIcon = root.url.path == folder.path ? root.icon : Theme.folder
         onTitle()
-        guard let w = view.window else { return }
+        guard isViewLoaded, let w = view.window else { return }
         w.title = "\(name) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
     }
     func arrange(select: [String]? = nil) {

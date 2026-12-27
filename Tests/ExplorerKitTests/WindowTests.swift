@@ -152,6 +152,25 @@ final class WindowTests: TempCase {
         for _ in 0..<15 { t.newTab(nil) }; window.setContentSize(NSSize(width: 760, height: 400)); settle(0.3); picture("tabs-many")
         XCTAssertLessThan(try XCTUnwrap(t.strip.tabs.last).frame.maxX, t.strip.bounds.width)
     }
+    func testRestoredTabsLoadWhenOpened() {
+        window.close(); let d = UserDefaults(suiteName: "explorer-tests")!, list = [at("Downloads"), at("Documents"), at("Documents/Letters")].map { ExplorerViewController(folder: $0, defaults: d) }
+        let t = TabsController(list, current: 1); var changes = 0; t.onChange = { changes += 1 }
+        window = TabsController.window(t); window.makeKeyAndOrderFront(nil); wait { list[1].items.count == 6 }
+        XCTAssertEqual(list.map(\.isViewLoaded), [false, true, false]); XCTAssertEqual(t.strip.tabs.map(\.label.stringValue), list.map(\.folder.path))
+        list.forEach { $0.note = "Downloading…"; $0.note = nil }; XCTAssertFalse(list[0].isViewLoaded)
+        XCTAssertTrue(t.strip.tabs[0].performDragOperation(FakeDrag([at("Documents/notes.txt")], .copy))); wait { Operations.exists(self.at("Downloads/notes.txt")) && !list[0].busy }
+        changes = 0; t.select(list[2]); wait { list[2].items.count == 1 }; list[2].open(at("Documents")); XCTAssertGreaterThan(changes, 1)
+    }
+    func testClosedTabsAreFreed() {
+        let d = UserDefaults(suiteName: "explorer-tests")!; weak var gone: ExplorerViewController?, tabs: TabsController?
+        autoreleasepool {
+            let a = ExplorerViewController(folder: at("Documents"), defaults: d); gone = a
+            let t = TabsController(a), w = TabsController.window(t); tabs = t
+            w.makeKeyAndOrderFront(nil); wait { a.items.count == 6 }; a.open(Files.computer); settle(0.6); w.close()
+        }
+        let end = Date().addingTimeInterval(5); while (gone != nil || tabs != nil), Date() < end { autoreleasepool { settle(0.1) } }
+        XCTAssertNil(tabs); XCTAssertNil(gone, "the app now runs on after its last window")
+    }
     func testAbout() throws {
         vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible)
         let old = window; window = w; picture("about"); window = old; w.close()

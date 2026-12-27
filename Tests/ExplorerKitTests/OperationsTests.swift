@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import ExplorerKit
 
@@ -83,6 +84,24 @@ final class OperationsTests: TempCase {
         XCTAssertEqual(Updater.version(in: URL(string: Updater.releases + "/tag/v1.2.3")!), "1.2.3")
         for s in ["/latest", "/tag/v1.2-beta", "/tag/v", "/tag/v1/../x"] { XCTAssertNil(Updater.version(in: URL(string: Updater.releases + s)!), s) }
         XCTAssertNil(Updater.version(in: URL(string: "https://example.com/releases/tag/v9")!))
+    }
+    func testUpdateSignature() throws {
+        // Made with openssl, as the release workflow does it.
+        func sh(_ s: String) throws { try Operations.run("/bin/sh", ["-c", s], in: dir) }
+        put("app.zip", "new app")
+        try sh("openssl ecparam -name prime256v1 -genkey -noout > key; openssl ecparam -name prime256v1 -genkey -noout > other; openssl pkey -in key -pubout -outform DER > pub; openssl dgst -sha256 -sign key -out sig app.zip; openssl dgst -sha256 -sign other -out wrong app.zip")
+        func data(_ s: String) throws -> Data { try Data(contentsOf: at(s)) }
+        XCTAssertTrue(Updater.isSigned(try data("app.zip"), try data("sig"), key: try data("pub")))
+        XCTAssertFalse(Updater.isSigned(Data("changed".utf8), try data("sig"), key: try data("pub"))); XCTAssertFalse(Updater.isSigned(try data("app.zip"), try data("wrong"), key: try data("pub")))
+        XCTAssertFalse(Updater.isSigned(try data("app.zip"), Data(), key: try data("pub"))); XCTAssertFalse(Updater.isSigned(try data("app.zip"), try data("sig"), key: Data()))
+    }
+    func testSavedWindows() {
+        put("a/x"); put("b/x"); let d = UserDefaults(suiteName: "explorer-saved")!; d.removePersistentDomain(forName: "explorer-saved")
+        XCTAssertEqual(SavedWindow.load(d), [])
+        let s = SavedWindow(tabs: [at("gone").path, at("a").path, "/This Mac", at("b").path], current: 3, frame: "{{1, 2}, {800, 600}}"); SavedWindow.save([s], d); XCTAssertEqual(SavedWindow.load(d), [s])
+        XCTAssertEqual(s.folders.urls.map(\.path), [at("a").path, "/This Mac", at("b").path]); XCTAssertEqual(s.folders.current, 2)
+        d.set([["tabs": []], ["x": 1], ["tabs": ["/"]]], forKey: "windows"); XCTAssertEqual(SavedWindow.load(d).map(\.tabs), [["/"]])
+        d.set("nonsense", forKey: "windows"); XCTAssertEqual(SavedWindow.load(d), [])
     }
     func testUpdateReplacesTheApp() throws {
         func app(_ path: String, _ version: String, id: String = "test.app") throws -> URL {

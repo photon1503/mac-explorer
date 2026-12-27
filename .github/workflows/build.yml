@@ -65,6 +65,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Update key
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if [ -n "$UPDATE_KEY" ]; then echo "UPDATE_PUBLIC_KEY=$(openssl pkey -pubout -outform DER <<< "$UPDATE_KEY" | base64 | tr -d '\n')" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then echo "::error::The secret UPDATE_KEY is missing. See Releasing in the README."; exit 1; fi
       - name: Build
         run: ./build.sh --universal
       - name: Start the app
@@ -90,15 +96,51 @@ jobs:
           say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space 'Quick Look*'
           say 'key code 49'; names space-again 'demo*'
           say 'keystroke "w" using command down'; names close-tab 'Letters*'
-      - name: Update an old copy to the latest release
+      - name: Tabs come back, and the shortcut works in other apps
+        run: |
+          say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
+          names() { sleep 1.5; got=$(say 'get name of every window'); echo "REAL $1: $got"; screencapture -x "app/real-$1.png"; [[ "$got" == $2 ]] || { echo "error: expected $2"; exit 1; }; }
+          say 'keystroke "t" using command down'; sleep 1; say 'key code 126 using command down'; names two-tabs 'demo*'
+          say 'keystroke "q" using command down'; sleep 2; ! pgrep -x SimpleExplorer
+          open -n "build/Simple Explorer.app"; sleep 4; names restored 'demo*'
+          say 'key code 48 using control down'; names restored-other-tab 'Letters*'
+          say 'keystroke "w" using {command down, shift down}'; names closed ''
+          osascript -e 'tell application "Finder" to activate'; sleep 1
+          osascript -e 'tell application "System Events" to keystroke "e" using {control down, command down}'; names shortcut 'Letters*'
+          front=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true'); echo "REAL frontmost: $front"; [ "$front" = SimpleExplorer ]
+          item='menu item "Start at Login" of menu 1 of menu bar item 2 of menu bar 1'
+          say "click $item" || true; sleep 2; echo "REAL login item: $(say "get value of attribute \"AXMenuItemMarkChar\" of $item" || true)"; screencapture -x app/real-login.png
+      - name: Signed updates only
         run: |
           pkill -x SimpleExplorer; sleep 1
-          mkdir -p /tmp/old && ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
-          old="/tmp/old/Simple Explorer.app"; version() { plutil -extract CFBundleShortVersionString raw "$old/Contents/Info.plist"; }
-          plutil -replace CFBundleShortVersionString -string 0.9 "$old/Contents/Info.plist" && codesign --force --sign - "$old"
+          v=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist); mkdir -p /tmp/old /tmp/site; cp app/SimpleExplorer.zip /tmp/site/
+          for k in good bad; do openssl ecparam -name prime256v1 -genkey -noout > /tmp/$k.pem; done
+          cat > /tmp/server.py <<'PY'
+          import http.server, sys
+          class H(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self, p): return "/tmp/site/" + p.split("/")[-1]
+              def do_HEAD(self):
+                  if self.path.endswith("/latest"): self.send_response(302); self.send_header("Location", "/releases/tag/v" + sys.argv[1])
+                  else: self.send_response(200)
+                  self.send_header("Content-Length", "0"); self.end_headers()
+          http.server.HTTPServer(("127.0.0.1", 8123), H).serve_forever()
+          PY
+          python3 /tmp/server.py "$v" >/tmp/server.log 2>&1 &
+          ditto "build/Simple Explorer.app" "/tmp/old/Simple Explorer.app"
+          old="/tmp/old/Simple Explorer.app"; info="$old/Contents/Info.plist"; version() { plutil -extract CFBundleShortVersionString raw "$info"; }
+          plutil -replace CFBundleShortVersionString -string 0.9 "$info"; plutil -replace UpdateSource -string http://127.0.0.1:8123/releases "$info"
+          plutil -replace UpdateKey -string "$(openssl pkey -in /tmp/good.pem -pubout -outform DER | base64 | tr -d '\n')" "$info"
+          plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$info"; codesign --force --sign - "$old"
+
+          openssl dgst -sha256 -sign /tmp/bad.pem -out /tmp/site/SimpleExplorer.zip.sig /tmp/site/SimpleExplorer.zip
+          open -n "$old" --args --install-update; sleep 10; screencapture -x app/refused.png
+          echo "UPDATED wrong signature: still $(version)"; [ "$(version)" = 0.9 ]; grep -q "zip.sig" /tmp/server.log
+          pkill -9 -x SimpleExplorer; sleep 1
+
+          openssl dgst -sha256 -sign /tmp/good.pem -out /tmp/site/SimpleExplorer.zip.sig /tmp/site/SimpleExplorer.zip
           open -n "$old" --args --install-update
           # Only the first process has that argument; the restarted app runs without it.
-          restarted() { [ "$(version)" != 0.9 ] && pgrep -x SimpleExplorer >/dev/null && ! pgrep -f -- "SimpleExplorer --install-update" >/dev/null; }
+          restarted() { [ "$(version)" = "$v" ] && pgrep -x SimpleExplorer >/dev/null && ! pgrep -f -- "SimpleExplorer --install-update" >/dev/null; }
           for i in $(seq 60); do sleep 1; restarted && break; done
           echo "UPDATED 0.9 to $(version): $(ps -axo pid,etime,args | grep "[M]acOS/SimpleExplorer")"; screencapture -x app/updated.png || true
           restarted
@@ -116,6 +158,7 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
+      UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -125,4 +168,40 @@ jobs:
       - name: Publish
         run: |
           v=$(python3 -c "import plistlib; print(plistlib.load(open('Resources/Info.plist','rb'))['CFBundleShortVersionString'])")
-          gh release create "v$v" app/SimpleExplorer.zip --target "$GITHUB_SHA" --title "Simple Explorer $v" --notes-file RELEASE.md
+          cat > key.py <<'PY'
+          import base64, plistlib, sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1]); p = plistlib.loads(z.read(next(n for n in z.namelist() if n.endswith(".app/Contents/Info.plist"))))
+          sys.stdout.buffer.write(base64.b64decode(p.get("UpdateKey", "")))
+          PY
+          (umask 077; printf '%s\n' "$UPDATE_KEY" > "$RUNNER_TEMP/key.pem")
+          openssl dgst -sha256 -sign "$RUNNER_TEMP/key.pem" -out app/SimpleExplorer.zip.sig app/SimpleExplorer.zip; rm "$RUNNER_TEMP/key.pem"
+          # The new app must accept this signature, and so must the last release: with another key it would refuse the update.
+          gh release download --pattern SimpleExplorer.zip --dir last
+          for z in app last; do
+            python3 key.py $z/SimpleExplorer.zip > $z.der
+            if [ -s $z.der ]; then openssl dgst -sha256 -verify $z.der -keyform DER -signature app/SimpleExplorer.zip.sig app/SimpleExplorer.zip
+            elif [ $z = app ]; then echo "::error::The app has no update key."; exit 1; fi
+          done
+          gh release create "v$v" app/SimpleExplorer.zip app/SimpleExplorer.zip.sig --target "$GITHUB_SHA" --title "Simple Explorer $v" --notes-file RELEASE.md
+  updated:
+    # The release before this one must find, install and start the new one.
+    needs: release
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Update the last release
+        run: |
+          read new last < <(gh release list --repo "$GITHUB_REPOSITORY" --limit 2 --json tagName --jq 'map(.tagName)|join(" ")')
+          gh release download "$last" --repo "$GITHUB_REPOSITORY" --pattern SimpleExplorer.zip; ditto -x -k SimpleExplorer.zip old
+          app="$PWD/old/Simple Explorer.app"; version() { plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"; }
+          restarted() { [ "v$(version)" = "$new" ] && pgrep -x SimpleExplorer >/dev/null && ! pgrep -f -- "SimpleExplorer --install-update" >/dev/null; }
+          open -n "$app" --args --install-update
+          for i in $(seq 60); do sleep 1; restarted && break; done
+          echo "UPDATED $last to v$(version)"; screencapture -x updated.png || true; restarted
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: updated
+          path: updated.png
