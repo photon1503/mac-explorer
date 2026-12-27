@@ -35,9 +35,10 @@ jobs:
           sudo sharing -a /Users/Shared/Exchange -S Exchange -n Exchange -s 001
           sudo launchctl enable system/com.apple.smbd
           sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.smbd.plist || sudo launchctl kickstart -k system/com.apple.smbd
-          sharing -l; sleep 2; nc -z localhost 445 && echo "SMB answers"
-          sharing -l | grep -i -A6 exchange || true
-          mkdir -p /tmp/m; for h in localhost 127.0.0.1 "$(hostname)"; do echo "TRY $h"; smbutil view -N "//smbtest:$pw@$h" 2>&1 | head -8 || true; mount_smbfs -N "//smbtest:$pw@$h/Exchange" /tmp/m 2>&1 && ls /tmp/m && umount /tmp/m || true; done
+          sleep 2; nc -z localhost 445 && echo "SMB answers"
+          mkdir -p /tmp/m; mount_smbfs -N "//smbtest:$pw@localhost/Exchange" /tmp/m && ls /tmp/m
+          echo "EJECTING share with diskutil"; time diskutil unmount /tmp/m
+          hdiutil create -quiet -size 10m -fs HFS+ -volname Timing -attach /tmp/t.dmg; echo "EJECTING image with diskutil"; time diskutil eject /Volumes/Timing
           echo "SMB_TEST=smb://smbtest:$pw@localhost/Exchange" >> "$GITHUB_ENV"
       - name: Connect, copy, delete, eject
         run: mkdir -p pictures && PICTURES="$PWD/pictures" swift test --filter testRealServer

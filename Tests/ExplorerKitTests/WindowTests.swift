@@ -148,7 +148,7 @@ final class WindowTests: TempCase {
         select("notes.txt"); answers = [0, 0]; vc.deleteItems(nil); wait("delete") { !self.vc.busy && !self.vc.items.contains { $0.name == "notes.txt" } }
         print("DELETE ASKED", asked); asked = []
         vc.connectToServer(nil); wait { self.vc.note == nil }; XCTAssertEqual(asked, [], "again"); XCTAssertEqual(vc.folder, share)
-        vc.ejectDisk(nil); wait("eject") { self.vc.note == nil && !Files.isFolder(share) }; XCTAssertEqual(asked, [])
+        let t = Date(); vc.ejectDisk(nil); while vc.note != nil, Date().timeIntervalSince(t) < 40 { settle(0.2) }; print("EJECTING share", Date().timeIntervalSince(t)); wait("eject") { self.vc.note == nil && !Files.isFolder(share) }; XCTAssertEqual(asked, [])
         ServerFinder.shared.start(); settle(4); print("FOUND", ServerFinder.shared.servers.map(\.name))
         if let me = ServerFinder.shared.servers.first { var u: URL?; ServerFinder.shared.address(of: me) { u = $0 }; settle(3); print("ADDRESS", u as Any) }
     }
