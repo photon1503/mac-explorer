@@ -262,7 +262,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
     @objc func newFolder(_ sender: Any?) { create { try Operations.newFolder(in: $0) } }
     @objc func newTextFile(_ sender: Any?) { create { try Operations.newTextFile(in: $0) } }
-    private func create(_ make: (URL) throws -> URL) {
+    private func create(_ make: @escaping (URL) throws -> URL) {
         guard canWrite else { return }
         let failed = "The item could not be created."
         if isRemote {
