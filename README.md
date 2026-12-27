@@ -21,8 +21,12 @@ Large icons with the preview pane:
 - Cut, copy and paste, also to and from Finder
 - Drag and drop to and from other apps
 - Search in the open folder and everything below it
+- Network shares: finds the servers in your network, connects by address (`smb://server/share` or `\\server\share`)
+- iCloud Drive, Google Drive, OneDrive, Nextcloud and other cloud drives in the folder tree
+- Eject for disks and shares
 - Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop
 - Undo for moves and renames; deleted and replaced files go to the Trash
+  (most network shares have none: there the app asks before it deletes for good)
 
 ## Download
 
@@ -59,6 +63,9 @@ GitHub Actions also builds the app and runs the tests on every push.
 macOS asks once each for Desktop, Documents, Downloads and external disks. To avoid the questions,
 turn on Simple Explorer under System Settings > Privacy & Security > Full Disk Access.
 
+The first time you open Network in the folder tree, macOS asks whether Simple Explorer may find devices
+in your local network. Without that permission no servers appear.
+
 ## Keys
 
 | Key | Action |
@@ -74,6 +81,8 @@ turn on Simple Explorer under System Settings > Privacy & Security > Full Disk A
 | ⌘L | Type a path |
 | ⌥← / ⌥→ | Back, forward |
 | ⇧⌘N | New folder |
+| ⌘K | Connect to a server |
+| ⌘E | Eject the disk or share that is open |
 | ⌘N / ⌘T | New window, new tab |
 | ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
 

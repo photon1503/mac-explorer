@@ -89,6 +89,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         let column = NSTableColumn(identifier: .init("tree"))
         column.resizingMask = .autoresizingMask
         outline.addTableColumn(column); outline.outlineTableColumn = column
+        outline.autoresizesOutlineColumn = false; outline.columnAutoresizingStyle = .noColumnAutoresizing
         outline.headerView = nil; outline.rowHeight = 24; outline.intercellSpacing = .zero
         outline.indentationPerLevel = 14; outline.style = .plain; outline.backgroundColor = Theme.window
         outline.dataSource = self; outline.delegate = self
@@ -103,6 +104,9 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         if let home = roots.first { quietly { outline.expandItem(home) } }
     }
     deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// The one column is always as wide as the pane.
+    func fit() { let c = outline.tableColumns[0], w = scroll.contentSize.width; if w > 40, abs(c.width - w) > 0.5 { c.width = w } }
 
     private func quietly(_ body: () -> Void) { let was = quiet; quiet = true; body(); quiet = was }
 

@@ -307,6 +307,7 @@ public final class ExplorerViewController: NSViewController {
     public override func viewDidLayout() {
         super.viewDidLayout()
         if !splitReady, split.bounds.width > 300 { placeDividers() }
+        tree.fit()
     }
 
     public override func viewDidLoad() {
@@ -624,6 +625,7 @@ extension ExplorerViewController: NSSplitViewDelegate {
     public func splitView(_ v: NSSplitView, constrainMaxCoordinate p: CGFloat, ofSubviewAt i: Int) -> CGFloat { p - (i == 0 ? 200 : 120) }
     public func splitView(_ v: NSSplitView, shouldAdjustSizeOfSubview sub: NSView) -> Bool { sub !== tree.scroll && sub !== preview }
     public func splitViewDidResizeSubviews(_ note: Notification) {
+        tree.fit()
         // Only a drag of the divider carries its index.
         guard note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
         if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }

@@ -63,6 +63,7 @@ final class WindowTests: TempCase {
     func testLook() {
         XCTAssertEqual(vc.items.map(\.name), ["Letters", "Taxes", "notes.txt", "photo.jpg", "report 2.docx", "report 10.docx"])
         select("photo.jpg"); window.makeFirstResponder(vc.table); settle()
+        XCTAssertEqual(vc.tree.outline.tableColumns[0].width, vc.tree.scroll.contentSize.width, accuracy: 1)
         window.appearance = NSAppearance(named: .aqua); settle(0.2); picture("light")
         window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("dark")
         window.appearance = NSAppearance(named: .aqua)
