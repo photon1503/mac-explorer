@@ -174,8 +174,8 @@ final class OperationsTests: TempCase {
     }
     func testNamesStayAsTheServerGivesThem() {
         // A Linux server knows ä as one letter and as two, and these are different files there.
-        for n in ["ä", "a\u{308}", "../\u{301}x"] { let u = Remote.url(Server(key: "me@nas")!, "/home/" + n); XCTAssertEqual(Array(Remote.split(u)!.path.utf8), Array(("/home/" + n).utf8), "\(Array(n.utf8))") }
-        XCTAssertEqual(Array(Files.child(Remote.url(Server(key: "me@nas")!, "/home"), "ä").path.utf8.suffix(2)), Array("ä".utf8)); XCTAssertEqual(Array(Files.parent(Remote.url(Server(key: "me@nas")!, "/ä/x")).path.utf8.suffix(2)), Array("ä".utf8))
+        for n in ["ä", "Größe ñ é", "../\u{301}x"] { let u = Remote.url(Server(key: "me@nas")!, "/home/" + n); XCTAssertEqual(Array(Remote.split(u)!.path.utf8), Array(("/home/" + n).utf8), "\(Array(n.utf8))") }
+        XCTAssertEqual(Array(Remote.split(Files.child(Remote.url(Server(key: "me@nas")!, "/home"), "ä"))!.path.utf8.suffix(2)), Array("ä".utf8)); XCTAssertEqual(Array(Remote.split(Files.parent(Remote.url(Server(key: "me@nas")!, "/ä/x")))!.path.utf8.suffix(2)), Array("ä".utf8))
         XCTAssertEqual(Sizes.Sum(bytes: .max) + Sizes.Sum(bytes: 5), Sizes.Sum(bytes: .max &+ 5))
     }
     func testMoveRemovesOnlyWhatWasCopied() throws {

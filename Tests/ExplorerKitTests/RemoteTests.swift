@@ -69,6 +69,9 @@ final class RemoteTests: RemoteCase {
         // Giving up is no error to report, and nothing goes on asking.
         Remote.disconnectAll(); prompts = []; replies = [nil]
         XCTAssertThrowsError(try Remote.list(far("Documents"))) { XCTAssertTrue($0 is Connection.Cancelled, "\($0)") }; XCTAssertEqual(prompts.count, 1)
+        // Also when several wait for the same answer.
+        prompts = []; replies = Array(repeating: nil, count: 9); let ask = Connection.ask; Connection.ask = { a, b, c in usleep(500_000); return ask(a, b, c) }
+        DispatchQueue.concurrentPerform(iterations: 4) { _ in XCTAssertNil(try? Remote.list(self.far("Documents"))) }; XCTAssertEqual(prompts.count, 1)
     }
     func testErrorsInWords() throws {
         Connection.options = ssh.options("plain") + ["-o", "ConnectTimeout=3"]
@@ -126,6 +129,15 @@ final class RemoteTests: RemoteCase {
         let j = TransferJob(); var n = 0; j.onProgress = { [unowned j] in n += 1; if n == 5 { j.cancel() } }
         XCTAssertEqual(move([at("big")], far("srv"), job: j).created, []); XCTAssertFalse(Operations.exists(at("srv/big"))); XCTAssertLessThan(j.state.done, 79_000_000)
         XCTAssertTrue(move([at("big")], far("locked")).error?.localizedDescription.contains("does not allow") == true)
+    }
+    func testUmlautsArriveAsOneLetter() throws {
+        // The Mac takes both ways of writing for the same, Linux does not: so what counts is what is sent and stored.
+        let one = Array("Größe.txt".utf8), two = Array("Gro\u{308}ße.txt".utf8); put("in/Gro\u{308}ße.txt", "x"); try FileManager.default.createDirectory(at: at("srv/U\u{308}"), withIntermediateDirectories: true)
+        func names(_ d: String) -> [[UInt8]] { let p = opendir(at(d).path); defer { closedir(p) }; var out: [[UInt8]] = []; while let e = readdir(p) { let n = withUnsafePointer(to: &e.pointee.d_name) { $0.withMemoryRebound(to: UInt8.self, capacity: 1024) { Array(UnsafeBufferPointer(start: $0, count: strlen(UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self)))) } }; if n[0] != 46 { out.append(n) } }; return out }
+        XCTAssertNil(move([at("in/Größe.txt")], far("srv")).error); XCTAssertTrue(names("srv").contains(one), "\(names("srv"))")
+        XCTAssertEqual(rename(at("srv/Größe.txt").path, at("srv/tmp").path), 0); let raw = Array(at("srv").path.utf8) + [47] + two + [0]; raw.withUnsafeBufferPointer { p in p.withMemoryRebound(to: CChar.self) { _ = rename(at("srv/tmp").path, $0.baseAddress!) } }
+        guard names("srv").contains(two) else { throw XCTSkip("this disk changes names") }
+        let i = try XCTUnwrap(Remote.list(far("srv")).first { $0.name == "Größe.txt" }); XCTAssertEqual(Array(Remote.split(i.url)!.path.utf8.suffix(two.count)), two, "keeps the way the server writes it"); XCTAssertEqual(try Remote.item(i.url)?.size, 1)
     }
     func testMoveKeepsWhatCameMeanwhile() throws {
         for (src, dst, dir) in [(at("logs"), far("srv"), "logs"), (far("logs2"), at("back"), "logs2")] {

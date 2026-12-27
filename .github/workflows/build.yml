@@ -154,7 +154,7 @@ jobs:
           say 'keystroke "page7"'; sleep 1; say 'key code 118'; shot server-edit; say 'keystroke "from here "'; say 'keystroke "s" using command down'
           say 'keystroke "q" using command down'; say 'keystroke "q" using command down'; for i in $(seq 20); do sleep 1; pgrep -x SimpleExplorer >/dev/null || break; done
           screencapture -x app/real-server-quit.png; echo "REAL server file: $(cat /tmp/website/page7.html)"; grep -q "from here page 7" /tmp/website/page7.html; if pgrep -x SimpleExplorer; then echo "error: still running"; exit 1; fi
-          open -n "build/Simple Explorer.app"; sleep 5; shot server-restored; echo "REAL after start: $(say 'get name of every window')"; say 'key code 53' || true
+          open -n "build/Simple Explorer.app"; sleep 5; shot server-restored; echo "REAL after start: $(say 'get name of every window')"; say 'key code 53'; shot server-cancelled; say 'keystroke "w" using command down'
       - name: A real large copy
         run: |
           say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }

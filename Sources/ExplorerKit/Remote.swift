@@ -39,11 +39,46 @@ enum Remote {
     static func split(_ url: URL) -> (server: Server, path: String)? {
         guard isRemote(url) else { return nil }
         let s = url.path.dropFirst(mark.count), end = s.utf8.firstIndex(of: 47) ?? s.endIndex
-        return Server(key: String(s[..<end])).map { ($0, end == s.endIndex ? "/" : String(s[end...])) }
+        return Server(key: String(s[..<end])).map { ($0, end == s.endIndex ? "/" : exact($0, String(s[end...]))) }
+    }
+
+    // MARK: Names, letter by letter
+    // A URL of macOS writes "ä" as "a" with two dots, but to most servers that is another name. So names go out with "ä" as one letter,
+    // as Linux and Windows write it, except those that a server is known to write otherwise.
+    private static var odd: [Server: [String: String]] = [:]
+    private static func bytes(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+    private static func exact(_ s: Server, _ path: String) -> String {
+        if path.utf8.allSatisfy({ $0 < 128 }) { return path }
+        let p = path.precomposedStringWithCanonicalMapping
+        lock.lock(); let known = odd[s]; lock.unlock()
+        guard let k = known else { return p }
+        var key = "", out = ""
+        for n in p.utf8.split(separator: 47) { key += "/" + String(decoding: n, as: UTF8.self); out += "/" + (k[key] ?? String(decoding: n, as: UTF8.self)) }
+        return out
+    }
+    private static func note(_ s: Server, _ path: String) {
+        guard !bytes(path, path.precomposedStringWithCanonicalMapping) else { return }
+        var key = ""
+        for n in path.utf8.split(separator: 47) {
+            let name = String(decoding: n, as: UTF8.self), one = name.precomposedStringWithCanonicalMapping; key += "/" + one
+            if !bytes(name, one) { lock.lock(); odd[s, default: [:]][key] = name; lock.unlock() }
+        }
+    }
+    /// What is in a folder, with names that lead back to the same files.
+    static func entries(_ s: SFTP, _ server: Server, _ path: String) throws -> [(name: String, attributes: SFTP.Attributes)] {
+        let all = try s.list(path)
+        if all.allSatisfy({ $0.name.utf8.allSatisfy { $0 < 128 } }) { return all }
+        // Of two names that look the same only one can be reached, so the other one is not offered. Swift takes them for equal.
+        var plain: Set<String> = [], seen: Set<String> = []
+        for x in all where bytes(x.name, x.name.precomposedStringWithCanonicalMapping) { plain.insert(x.name) }
+        return all.filter { x in
+            if !bytes(x.name, x.name.precomposedStringWithCanonicalMapping) { if plain.contains(x.name) { return false }; note(server, join(path, x.name)) }
+            return seen.insert(x.name).inserted
+        }
     }
     static func url(_ s: Server, _ path: String = "/") -> URL { URL(fileURLWithPath: mark + s.key + (path == "/" ? "" : path), isDirectory: false) }
     /// As people write it: sftp://me@server/home/me
-    static func text(_ url: URL) -> String { isRemote(url) ? "sftp://" + url.path.dropFirst(mark.count) + (split(url)?.path == "/" ? "/" : "") : url.path }
+    static func text(_ url: URL) -> String { isRemote(url) ? split(url).map { "sftp://" + $0.server.key + $0.path } ?? url.path : url.path }
     static func sameServer(_ a: URL, _ b: URL) -> Bool { if let x = split(a)?.server, let y = split(b)?.server { return x == y }; return false }
 
     // MARK: Connections
@@ -71,7 +106,7 @@ enum Remote {
     }
     static func isOpen(_ url: URL) -> Bool { guard let s = split(url)?.server else { return false }; lock.lock(); defer { lock.unlock() }; return all[s]?.wasOpen == true }
 
-    static func real(_ url: URL) throws -> String { try with(url, again: true) { try $0.realPath($1) } }
+    static func real(_ url: URL) throws -> String { try with(url, again: true) { let p = try $0.realPath($1); note(split(url)!.server, p); return p } }
     static func same(_ a: URL, _ b: URL) -> Bool {
         guard sameServer(a, b) else { return false }
         if a.path == b.path { return true }
@@ -92,7 +127,7 @@ enum Remote {
     }
     static func list(_ dir: URL) throws -> [FileItem] {
         try with(dir, again: true) { s, path in
-            let all = try s.list(path)
+            let all = try entries(s, split(dir)!.server, path)
             // Where links lead, all asked at once.
             let links = try all.map { x in x.attributes.isLink ? try s.ask(attributes: join(path, x.name), followLinks: true) : nil }
             return try zip(all, links).map { x, l in
@@ -213,7 +248,7 @@ enum Remote {
             if isRemote(dst) { try makeFolder(dst) } else if mkdir(dst.path, 0o700) != 0 { throw OperationError("“\(dst.lastPathComponent)”: \(String(cString: strerror(errno))).") }
             pool.began = true; pool.folders.append((dst, a)); pool.copied.add(src, a)
             if isRemote(src) {
-                for x in try with(src, again: true, { try $0.list($1) }) { try tree(child(src, x.name), x.attributes, child(dst, x.name), pool) }
+                for x in try with(src, again: true, { try entries($0, split(src)!.server, $1) }) { try tree(child(src, x.name), x.attributes, child(dst, x.name), pool) }
             } else {
                 for n in try FileManager.default.contentsOfDirectory(atPath: src.path) { try tree(child(src, n), try local(child(src, n)), child(dst, n.precomposedStringWithCanonicalMapping), pool) }
             }
@@ -316,7 +351,7 @@ enum Remote {
     /// Puts new contents in place of a file on a server in one step, so that it is never half written.
     static func replace(_ dst: URL, with local: URL, job: TransferJob = TransferJob()) throws {
         let old = try attributes(dst, followLinks: true)
-        let real = old == nil ? dst : try with(dst, again: true) { s, p in url(split(dst)!.server, try s.realPath(p)) }
+        let real = old == nil ? dst : url(split(dst)!.server, try real(dst))
         let new = URL(fileURLWithPath: Files.parent(real).path + "/.\(real.lastPathComponent).\(UUID().uuidString.prefix(8))", isDirectory: false)
         do {
             try copy(local, to: new, job: job)
@@ -375,6 +410,7 @@ final class Connection {
     /// Answers given during this run, so that a new session need not ask again.
     private var known: [String: String] = [:]
     static let most = 6
+    private var gaveUpAt: Date?
 
     init(_ s: Server) { server = s }
 
@@ -410,7 +446,9 @@ final class Connection {
 
     private func open() throws -> SFTP {
         // One after the other, so that the first asks for the password and the others use its connection.
-        opening.lock(); defer { opening.unlock() }
+        let since = Date(); opening.lock(); defer { opening.unlock() }
+        // Cancelled while this one waited: that answer counts for both.
+        if let g = gaveUpAt, g > since { throw Cancelled() }
         let dir = try place(), desk = try Desk(dir)
         defer { desk.close() }
         var args = Self.options + ["-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "NumberOfPasswordPrompts=3",
@@ -441,7 +479,7 @@ final class Connection {
             if !wasOpen { wasOpen = true; DispatchQueue.main.async { NotificationCenter.default.post(name: Remote.changed, object: nil) } }
             return s
         } catch {
-            if gaveUp { throw Cancelled() }
+            if gaveUp { gaveUpAt = Date(); throw Cancelled() }
             if error.localizedDescription.contains("not accepted") { known = [:] }
             throw error
         }

@@ -111,7 +111,8 @@ final class DiskScan {
     // MARK: Reading one folder
     private static func remote(_ path: String) -> Found {
         var out = Found()
-        guard let all = try? Remote.with(URL(fileURLWithPath: path, isDirectory: false), again: true, { try $0.list($1) }) else { out.partial = true; return out }
+        let url = URL(fileURLWithPath: path, isDirectory: false)
+        guard let all = try? Remote.with(url, again: true, { try Remote.entries($0, Remote.split(url)!.server, $1) }) else { out.partial = true; return out }
         for x in all { if x.attributes.isFolder { out.folders.append(x.name) } else { let n = Int64(clamping: x.attributes.size ?? 0); out.files.append((.init(name: x.name, bytes: n, disk: n), nil)) } }
         return out
     }
