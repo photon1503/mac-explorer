@@ -117,7 +117,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         m.addItem(withTitle: "Show in Finder", action: #selector(showInFinder(_:)), keyEquivalent: "").target = self
         m.addItem(.separator())
         m.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
-        m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        m.addItem(withTitle: "Close", action: #selector(AppDelegate.closeTab(_:)), keyEquivalent: "w")
         drop(m, below: sender)
     }
     @objc func openWithMenu(_ sender: Any?) { let m = NSMenu(); m.autoenablesItems = false; fillOpenWith(m); drop(m, below: sender) }

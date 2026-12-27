@@ -66,7 +66,20 @@ jobs:
           screencapture -x app/screen.png || true
           codesign --verify --strict "build/Simple Explorer.app"
           lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer"
+          test -f "build/Simple Explorer.app/Contents/Resources/LICENSE.txt"
           ditto -c -k --keepParent "build/Simple Explorer.app" app/SimpleExplorer.zip
+      - name: Real keys and clicks
+        run: |
+          say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
+          names() { sleep 1.5; echo "REAL $1: $(say 'get name of every window')"; screencapture -x "app/real-$1.png"; }
+          say 'set frontmost to true'; names start
+          say 'keystroke "t" using command down'; sleep 1; say 'key code 125'; say 'key code 36'; names newtab-letters
+          at=$(say 'get position of window 1'); x=${at%%,*}; y=${at##*, }; say "click at {$((x+150)), $((y+18))}" >/dev/null; names click-first-tab
+          say 'key code 48 using control down'; names control-tab
+          say 'key code 48 using {control down, shift down}'; names control-shift-tab
+          say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space
+          say 'key code 49'; names space-again
+          say 'keystroke "w" using command down'; names close-tab
       - name: Update an old copy to the latest release
         run: |
           pkill -x SimpleExplorer; sleep 1

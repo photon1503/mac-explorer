@@ -125,12 +125,46 @@ final class WindowTests: TempCase {
         answers = [0]; vc.deleteItem(i); wait { !Operations.exists(n.url) && !self.vc.busy }; settle()
         XCTAssertEqual(vc.folder.path, at("Documents").path); XCTAssertEqual(text("trash-Letters/a.txt"), "AAA"); XCTAssertFalse(vc.items.contains { $0.name == "Letters" }); XCTAssertEqual(asked.count, 2)
     }
+    func testTabs() throws {
+        window.close(); let d = UserDefaults(suiteName: "explorer-tests")!
+        let t = TabsController(vc); t.make = { ExplorerViewController(folder: $0, defaults: d) }
+        window = TabsController.window(t); window.setContentSize(NSSize(width: 1020, height: 640)); window.makeKeyAndOrderFront(nil)
+        t.newTab(nil); let two = try XCTUnwrap(t.current); XCTAssertEqual(two.folder.path, at("Documents").path)
+        two.open(at("Documents/Letters")); t.open(Files.computer); settle()
+        XCTAssertEqual(t.strip.tabs.map(\.label.stringValue), [at("Documents").path, at("Documents/Letters").path, "This Mac"])
+        window.appearance = NSAppearance(named: .aqua); settle(0.2); picture("tabs"); window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("tabs-dark")
+        // The title bar lies over the tabs and must let clicks through.
+        let frame = try XCTUnwrap(window.contentView?.superview)
+        for v in t.strip.tabs { XCTAssertTrue(frame.hitTest(v.convert(NSPoint(x: 40, y: 10), to: nil)) === v) }
+        XCTAssertTrue(frame.hitTest(t.strip.plus.convert(NSPoint(x: 10, y: 10), to: nil)) === t.strip.plus)
+        let lights = try XCTUnwrap(window.standardWindowButton(.zoomButton)); XCTAssertGreaterThan(t.strip.tabs[0].convert(NSPoint.zero, to: nil).x, lights.convert(lights.bounds, to: nil).maxX)
+        func mouse(_ type: NSEvent.EventType, _ v: NSView) -> NSEvent { NSEvent.mouseEvent(with: type, location: v.convert(NSPoint(x: 40, y: 10), to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+        t.strip.tabs[0].mouseDown(with: mouse(.leftMouseDown, t.strip.tabs[0])); XCTAssertTrue(t.current === vc); XCTAssertNotNil(vc.view.window); XCTAssertNil(two.view.window)
+        XCTAssertEqual(window.title, "Documents — Simple Explorer"); XCTAssertTrue(window.firstResponder === vc.table)
+        t.strip.tabs[0].mouseDragged(with: mouse(.leftMouseDragged, t.strip.tabs[2])); XCTAssertTrue(t.tabs.last === vc && t.tabs.first === two); XCTAssertTrue(t.strip.tabs.last?.vc === vc)
+        t.nextTab(nil); XCTAssertTrue(t.current === two); t.previousTab(nil); XCTAssertTrue(t.current === vc)
+        // A drop on a tab goes to its folder.
+        let drag = FakeDrag([at("Downloads/a.txt")], .copy), target = t.strip.tabs[0]; XCTAssertEqual(target.draggingEntered(drag), .copy); put("Downloads/b.txt", "B")
+        let drop = FakeDrag([at("Downloads/b.txt")], .copy); XCTAssertTrue(target.performDragOperation(drop)); wait { self.text("Documents/Letters/b.txt") == "B" && !two.busy }
+        var asked = 0; t.mayClose = { _ in asked += 1; return false }; t.close(two); XCTAssertEqual(t.tabs.count, 3, "still copying"); t.mayClose = { _ in asked += 1; return true }
+        var out: ExplorerViewController?; t.moveOut = { out = $0 }; let m = t.menu(two); t.moveItem(try XCTUnwrap(m.items.first { $0.title == "Move Tab to New Window" })); XCTAssertTrue(out === two); XCTAssertEqual(t.tabs.count, 2)
+        t.close(vc); XCTAssertEqual(t.tabs.count, 1); XCTAssertEqual(t.current?.isComputer, true); XCTAssertEqual(asked, 2); XCTAssertEqual(t.strip.tabs.count, 1)
+        for _ in 0..<15 { t.newTab(nil) }; window.setContentSize(NSSize(width: 760, height: 400)); settle(0.3); picture("tabs-many")
+        XCTAssertLessThan(try XCTUnwrap(t.strip.tabs.last).frame.maxX, t.strip.bounds.width)
+    }
+    func testAbout() throws {
+        vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible)
+        let old = window; window = w; picture("about"); window = old; w.close()
+        // Every shortcut of the window stands in the menu with the same action.
+        let menu = AppDelegate.menu().items.flatMap { $0.submenu?.items ?? [] }
+        for (key, title) in [("t", "New Tab"), ("w", "Close Tab"), ("\t", "Next Tab"), ("k", "Connect to Server…"), ("p", "Preview Pane")] { XCTAssertEqual(menu.first { $0.title == title }?.keyEquivalent, key) }
+    }
     func testQuickLook() throws {
         func press(_ code: UInt16, _ s: String) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)! }
-        NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil)
+        NSApp.setActivationPolicy(.regular); NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); settle()
         vc.table.deselectAll(nil); vc.focusList(); vc.table.keyDown(with: press(49, " ")); settle(0.3)
         XCTAssertFalse(QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared().isVisible, "nothing selected")
-        select("notes.txt"); vc.table.keyDown(with: press(49, " ")); let p = try XCTUnwrap(QLPreviewPanel.shared()); wait { p.isVisible && p.dataSource === self.vc }
+        select("notes.txt"); vc.table.keyDown(with: press(49, " ")); let p = try XCTUnwrap(QLPreviewPanel.shared()); settle(0.3); p.updateController(); print("QUICK LOOK active \(NSApp.isActive), key \(String(describing: NSApp.keyWindow)), main \(String(describing: NSApp.mainWindow))"); wait { p.isVisible && p.dataSource === self.vc }
         XCTAssertEqual(vc.numberOfPreviewItems(in: p), 1); XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "notes.txt")
         XCTAssertTrue(vc.previewPanel(p, handle: press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!)))); settle(0.3)
         XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "photo.jpg", "arrow keys go on")

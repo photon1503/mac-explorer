@@ -25,8 +25,9 @@ final class ScreenshotTests: XCTestCase {
         let d = UserDefaults(suiteName: "explorer-shots")!; d.removePersistentDomain(forName: "explorer-shots")
         Updater.version = NSDictionary(contentsOfFile: "Resources/Info.plist")?["CFBundleShortVersionString"] as? String ?? ""
         let vc = ExplorerViewController(folder: Files.child(home, "Documents"), defaults: d)
-        let w = NSWindow(contentViewController: vc); w.isReleasedWhenClosed = false
-        w.setContentSize(NSSize(width: 1016, height: 560)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        let tabs = TabsController(vc), w = TabsController.window(tabs)
+        tabs.make = { ExplorerViewController(folder: $0, defaults: d) }; tabs.open(Files.child(home, "Pictures")); tabs.select(vc)
+        w.setContentSize(NSSize(width: 1016, height: 596)); w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         func settle(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
         func shoot(_ name: String, _ look: NSAppearance.Name) throws {
             w.appearance = NSAppearance(named: look); settle(0.5)

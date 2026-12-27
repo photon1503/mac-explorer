@@ -19,6 +19,7 @@ Large icons with the preview pane:
 
 ## Features
 
+- Tabs in the title bar, as in Windows 11, with the path of the folder
 - Ribbon with File, Home, Share and View tabs
 - "This Mac" with your folders and disks, as Windows has This PC
 - Quick Look with the space bar
@@ -100,6 +101,7 @@ in your local network. Without that permission no servers appear.
 | ⌘K | Connect to a server |
 | ⌘E | Eject the disk or share that is open |
 | ⌘N / ⌘T | New window, new tab |
+| ⌘W / ⌃⇥ / ⌃⇧⇥ | Close tab, next tab, previous tab |
 | ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
 
 Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
@@ -107,3 +109,7 @@ Dragging moves files on the same disk and copies them to another one. Hold Optio
 ## web/
 
 `web/index.html` is an earlier version that runs as a Claude artifact, not needed for the app.
+
+## License
+
+[MIT](LICENSE), © 2026 Gerald Hitz

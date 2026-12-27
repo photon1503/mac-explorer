@@ -18,7 +18,7 @@ final class FileTable: NSTableView {
     override func drawGrid(inClipRect clipRect: NSRect) {}
 }
 
-/// One Explorer window: ribbon, address bar, tree, list and status bar.
+/// One tab of an Explorer window: ribbon, address bar, tree, list and status bar.
 public final class ExplorerViewController: NSViewController {
     // Shared by all windows.
     static var cut: (change: Int, urls: [URL])?
@@ -415,12 +415,15 @@ public final class ExplorerViewController: NSViewController {
             }
         }
     }
-    /// "Documents — Simple Explorer 1.2"; a tab shows only the folder.
+    /// The whole path, and what stands before it.
+    private(set) var tabTitle = "", tabIcon: NSImage?
+    var onTitle: () -> Void = {}
     func showTitle() {
-        guard let w = view.window else { return }
         let root = Place.root(of: folder, in: tree.places), name = root.url.path == folder.path ? root.title : folder.lastPathComponent
+        tabTitle = isComputer ? name : folder.path; tabIcon = root.url.path == folder.path ? root.icon : Theme.folder
+        onTitle()
+        guard let w = view.window else { return }
         w.title = "\(name) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
-        w.tab.title = name
     }
     func arrange(select: [String]? = nil) {
         let paths = Set(select?.map { Files.child(folder, $0).path } ?? selection.map(\.url.path))
