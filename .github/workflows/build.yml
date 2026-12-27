@@ -14,12 +14,19 @@ jobs:
       - name: Test
         run: |
           mkdir -p "$PWD/pictures"
-          PICTURES="$PWD/pictures" SCAN=/Applications swift test --skip RemoteTests --skip ScreenshotTests
+          PICTURES="$PWD/pictures" SCAN=/Applications swift test --skip RemoteTests --skip ScreenshotTests --skip OperationsTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pictures
           path: pictures
+  files:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: SCAN=/Applications swift test --filter OperationsTests
   ssh:
     # Real SSH servers of this Mac, started by the tests.
     runs-on: macos-latest
@@ -208,7 +215,7 @@ jobs:
           path: app
   release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [test, ssh, readme, network, build]
+    needs: [test, files, ssh, readme, network, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

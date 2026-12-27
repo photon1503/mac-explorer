@@ -29,7 +29,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         folder = url; self.onShow = onShow; scan = DiskScan(url)
         super.init()
         for (id, title, width) in [("name", "Name", 380.0), ("place", "Folder", 240), ("bar", "Share", 200), ("size", "Size on disk", 100), ("files", "Files", 80)] {
-            let c = NSTableColumn(identifier: .init(id)); c.title = title; c.width = width; c.minWidth = 50
+            let c = NSTableColumn(identifier: .init(id)); c.title = title; c.width = width; c.minWidth = 50; c.isHidden = id == "place"
             if id == "size" || id == "files" { c.headerCell.alignment = .right }
             table.addTableColumn(c)
         }
@@ -113,7 +113,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             if f.small.files > 0 { r.append(Row(name: "\(f.small.files.formatted()) small files", isFolder: false, sum: f.small, folder: f, isSmall: true)) }
             return (r, f.sum)
         }
-        table.tableColumn(withIdentifier: .init("files"))?.isHidden = files; table.tableColumn(withIdentifier: .init("place"))?.isHidden = !files
+        if let c = table.tableColumn(withIdentifier: .init("place")), c.isHidden == files { c.isHidden = !files; table.tableColumn(withIdentifier: .init("files"))?.isHidden = files; table.sizeToFit() }
         table.reloadData(); map.show(scan, f)
         if let i = rows.firstIndex(where: { $0.name == marked && (old == nil || $0.folder === old!.folder) }) { table.selectRowIndexes([i], byExtendingSelection: false); if wanted != nil, !isCounting { table.scrollRowToVisible(i); wanted = nil } }
         say(nil)

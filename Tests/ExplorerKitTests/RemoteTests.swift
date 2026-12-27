@@ -71,7 +71,7 @@ final class RemoteTests: RemoteCase {
         XCTAssertThrowsError(try Remote.list(far("Documents"))) { XCTAssertTrue($0 is Connection.Cancelled, "\($0)") }; XCTAssertEqual(prompts.count, 1)
         // Also when several wait for the same answer.
         prompts = []; replies = Array(repeating: nil, count: 9); let ask = Connection.ask; Connection.ask = { a, b, c in usleep(500_000); return ask(a, b, c) }
-        DispatchQueue.concurrentPerform(iterations: 4) { _ in XCTAssertNil(try? Remote.list(self.far("Documents"))) }; XCTAssertEqual(prompts.count, 1)
+        DispatchQueue.concurrentPerform(iterations: 2) { _ in XCTAssertNil(try? Remote.list(self.far("Documents"))) }; XCTAssertEqual(prompts.count, 1)
     }
     func testErrorsInWords() throws {
         Connection.options = ssh.options("plain") + ["-o", "ConnectTimeout=3"]

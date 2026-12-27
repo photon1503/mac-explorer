@@ -30,10 +30,11 @@ enum About {
         let top = NSStackView(views: [icon, facts]); top.spacing = 16
         // One grid, so that no list gets stretched to the height of another.
         let columns = keys, lists = NSGridView(views: (0..<(columns.map(\.count).max() ?? 0)).map { row in
-            columns.flatMap { list -> [NSView] in row < list.count ? [label(list[row].0, 12, Theme.dim), label(list[row].1, 12)] : [NSGridCell.emptyContentView, NSGridCell.emptyContentView] }
+            columns.flatMap { list -> [NSView] in (row < list.count ? [label(list[row].0, 12, Theme.dim), label(list[row].1, 12)] : [NSGridCell.emptyContentView, NSGridCell.emptyContentView]) + [NSGridCell.emptyContentView] }
         })
         lists.rowSpacing = 5; lists.columnSpacing = 12
-        for i in 1..<columns.count { lists.column(at: i * 2).leadingPadding = 20 }
+        // Room between the lists. The padding of a column would not count when the window is measured.
+        for i in 0..<columns.count { lists.column(at: i * 3 + 2).width = i + 1 < columns.count ? 10 : 1 }
         let notice = label("Not affiliated with or endorsed by Microsoft.\nMicrosoft and Windows are trademarks of the Microsoft group of companies.", 11, Theme.dim)
         let all = NSStackView(views: [top, label("Keyboard shortcuts", 14, NSColor.pair(0x1E3287, 0x8FB8FF)), lists, notice])
         all.setCustomSpacing(20, after: lists)

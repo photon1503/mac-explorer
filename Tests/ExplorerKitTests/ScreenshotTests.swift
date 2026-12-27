@@ -44,11 +44,11 @@ final class ScreenshotTests: XCTestCase {
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)
         vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua)
         // A server, by the name it has in the SSH settings.
-        for (p, n) in [("css/style.css", 14_200), ("images/logo.svg", 8_100), ("scripts/app.js", 48_000), ("index.html", 5_300), ("about.html", 3_900), ("robots.txt", 120), ("backup.tar.gz", 84_000_000)] { try put("../website/" + p, n, days: Double(n % 60)) }
+        for (p, n) in [("css/style.css", 14_200), ("images/logo.svg", 8_100), ("scripts/app.js", 48_000), ("index.html", 5_300), ("about.html", 3_900), ("robots.txt", 120), ("backup.tar.gz", 84_000_000)] { try put("../../../Users/Shared/website/" + p, n, days: Double(n % 60)) }
         let ssh = try TestServer(URL(fileURLWithPath: "/tmp/s\(UUID().uuidString.prefix(6))")); defer { Remote.disconnectAll(); ssh.stop(); try? fm.removeItem(at: ssh.dir) }
         try "Host nas\n HostName 127.0.0.1\n Port \(ssh.port)\n User \(NSUserName())\n IdentityFile \(ssh.dir.path)/plain\n IdentitiesOnly yes\n IdentityAgent none\n StrictHostKeyChecking no\n UserKnownHostsFile /dev/null\n LogLevel ERROR\n".write(toFile: ssh.dir.path + "/client", atomically: true, encoding: .utf8)
         Connection.options = ["-F", ssh.dir.path + "/client"]; Connection.Keys.isOn = false
-        vc.ribbon.tabs[0].performClick(nil); vc.open(Remote.url(Server(key: "nas")!, "/tmp/website")); let late = Date().addingTimeInterval(20); while vc.items.count < 7, Date() < late { settle(0.1) }; XCTAssertEqual(vc.items.count, 7)
+        vc.ribbon.tabs[0].performClick(nil); vc.open(Remote.url(Server(key: "nas")!, "/Users/Shared/website")); let late = Date().addingTimeInterval(20); while vc.items.count < 7, Date() < late { settle(0.1) }; XCTAssertEqual(vc.items.count, 7)
         vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(1); try shoot("server", .aqua)
         // The map of the disk, and the editor.
         let whole = w; for (n, s) in [("Movies/Summer.mov", 64), ("Movies/Garden.mp4", 22), ("Music/Album/One.mp3", 9), ("Music/Album/Two.mp3", 7), ("Music/Live.wav", 15), ("Downloads/Installer.dmg", 38), ("Downloads/Photos.zip", 26), ("Documents/Projects/House.pdf", 12), ("Documents/Projects/Plan.pptx", 8), ("Pictures/Panorama.tif", 18), ("Pictures/Raw.dng", 21)] { let u = Files.child(home, n); try fm.createDirectory(at: Files.parent(u), withIntermediateDirectories: true); try Data(repeating: 1, count: s << 20).write(to: u) }

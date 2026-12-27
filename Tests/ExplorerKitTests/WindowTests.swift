@@ -183,7 +183,7 @@ final class WindowTests: WindowCase {
         g.ask(nil); XCTAssertEqual(quits, 3, "from the menu")
     }
     func testAbout() throws {
-        vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible)
+        vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible); if let v = w.contentView?.subviews.first { XCTAssertGreaterThanOrEqual(w.frame.width, v.fittingSize.width) }
         let old = window; window = w; picture("about"); window = old; w.close()
         // Every shortcut of the window stands in the menu with the same action.
         let menu = AppDelegate.menu().items.flatMap { $0.submenu?.items ?? [] }
@@ -446,7 +446,7 @@ final class WindowTests: WindowCase {
         let f = FolderSizes.show(at("space")) { _ in }; wait { !f.isCounting }; XCTAssertEqual(f.map.tiles.filter { $0.depth == 0 }.count, 6); XCTAssertEqual(f.map.tiles.first { $0.file == "film.mov" }?.kind, .films)
         let old = window; window = f.window
         for (look, n) in [(NSAppearance.Name.aqua, "map-light"), (.darkAqua, "map-dark")] { window.appearance = NSAppearance(named: look); settle(0.3); picture(n) }
-        f.mode.selectedSegment = 1; f.modeChanged(nil); XCTAssertEqual(f.rows.map(\.name).prefix(2), ["film.mov", "old.zip"]); settle(0.2); picture("largest-files"); window = old
+        f.mode.selectedSegment = 1; f.modeChanged(nil); XCTAssertEqual(f.rows.map(\.name).prefix(2), ["film.mov", "old.zip"]); settle(0.2); picture("largest-files"); XCTAssertLessThanOrEqual(f.table.frame.width, f.table.enclosingScrollView!.contentSize.width + 1); window = old
         let area = try XCTUnwrap(f.map.tiles.firstIndex { $0.file == "film.mov" }), r = f.map.tiles[area].rect; XCTAssertEqual(f.map.tile(at: NSPoint(x: r.midX, y: r.midY)), area)
         f.map.onPick(f.map.tiles[area]); XCTAssertEqual(f.table.selectedRow, 0)
         // Going in and back reads nothing again.
