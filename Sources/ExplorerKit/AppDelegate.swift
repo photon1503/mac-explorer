@@ -90,7 +90,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         ])
         add("View", [
             ("Details", #selector(VC.details(_:)), "1", .command), ("Medium Icons", #selector(VC.mediumIcons(_:)), "2", .command), ("Large Icons", #selector(VC.largeIcons(_:)), "3", .command), nil,
-            ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]), nil,
+            ("Ribbon", #selector(VC.toggleRibbon(_:)), String(UnicodeScalar(NSF1FunctionKey)!), .control), ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]), nil,
             ("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),

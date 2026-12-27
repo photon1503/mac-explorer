@@ -13,6 +13,10 @@ Large icons with the preview pane:
 
 ![Large icons and preview pane](docs/icons-light.png)
 
+"This Mac" with folders, disks and network locations:
+
+![This Mac](docs/this-mac.png)
+
 ## Features
 
 - Ribbon with File, Home, Share and View tabs
@@ -84,6 +88,7 @@ in your local network. Without that permission no servers appear.
 | Return | Open |
 | Space | Quick Look |
 | ⇧⌘C | This Mac |
+| ⌃F1 | Show or hide the ribbon |
 | Backspace | Up one folder |
 | ⌘Backspace | Move to Trash |
 | F2 | Rename |

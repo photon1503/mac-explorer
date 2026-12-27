@@ -28,7 +28,8 @@ public final class ExplorerViewController: NSViewController {
     let filter = NSSearchField(), status = NSTextField(labelWithString: ""), spinner = NSProgressIndicator()
     let icons = IconGrid(), preview = QLPreviewView(frame: .zero, style: .compact)!
     private(set) var ribbon: Ribbon!
-    private let split = NSSplitView(), listScroll = HoverScrollView(), iconScroll = HoverScrollView()
+    private let split = NSSplitView(), listScroll = HoverScrollView(), iconScroll = HoverScrollView(), pageScroll = HoverScrollView()
+    private(set) lazy var page = ComputerPage(self)
     private var splitReady = false, syncing = false
     private var found: [FileItem]?, searchId = 0, searchTimer: Timer?
     private(set) var searching = false
@@ -247,16 +248,20 @@ public final class ExplorerViewController: NSViewController {
         icons.isSelectable = true; icons.allowsMultipleSelection = true; icons.allowsEmptySelection = true; icons.backgroundColors = [Theme.window]
         icons.register(IconItem.self, forItemWithIdentifier: IconItem.id); icons.registerForDraggedTypes(DragTypes.all)
         icons.setAccessibilityLabel("Files")
-        icons.onKey = { [unowned self] in self.key($0) }
-        icons.onOpen = { [unowned self] in self.openRow($0) }
-        icons.onMenu = { [unowned self] i in
+        for grid in [icons, page.grid] {
+        grid.onKey = { [unowned self] in self.key($0) }
+        grid.onOpen = { [unowned self] in self.openRow($0) }
+        grid.onMenu = { [unowned self] i in
             if let i = i { if !self.table.selectedRowIndexes.contains(i) { self.table.selectRowIndexes([i], byExtendingSelection: false) } } else { self.table.deselectAll(nil) }
             return self.table.menu
         }
+        }
+        pageScroll.documentView = page.grid; pageScroll.hasVerticalScroller = true; pageScroll.autohidesScrollers = true
+        pageScroll.backgroundColor = Theme.window; pageScroll.borderType = .noBorder
         iconScroll.documentView = icons; iconScroll.hasVerticalScroller = true; iconScroll.autohidesScrollers = true
         iconScroll.backgroundColor = Theme.window; iconScroll.borderType = .noBorder
         let box = NSView()
-        for v in [scroll, iconScroll] {
+        for v in [scroll, iconScroll, pageScroll] {
             v.translatesAutoresizingMaskIntoConstraints = false; box.addSubview(v)
             NSLayoutConstraint.activate([v.topAnchor.constraint(equalTo: box.topAnchor), v.bottomAnchor.constraint(equalTo: box.bottomAnchor), v.leadingAnchor.constraint(equalTo: box.leadingAnchor), v.trailingAnchor.constraint(equalTo: box.trailingAnchor)])
         }
@@ -269,20 +274,22 @@ public final class ExplorerViewController: NSViewController {
     }
 
     // MARK: Layout of files, and the panes beside them
-    var listView: NSView { layout == .details ? table : icons }
+    var listView: NSView { isComputer ? page.grid : layout == .details ? table : icons }
     func focusList() { view.window?.makeFirstResponder(listView) }
     private func showLayout() {
-        listScroll.isHidden = layout != .details; iconScroll.isHidden = layout == .details
+        listScroll.isHidden = isComputer || layout != .details; iconScroll.isHidden = isComputer || layout == .details; pageScroll.isHidden = !isComputer
         if layout != .details { (icons.collectionViewLayout as? NSCollectionViewFlowLayout)?.itemSize = NSSize(width: layout.iconSize + (layout == .large ? 30 : 52), height: layout.iconSize + 46) }
-        icons.reloadData(); syncIcons(); focusList(); ribbon.update()
+        icons.reloadData(); page.reload(); syncIcons(); focusList(); ribbon.update()
     }
     private func syncIcons() {
-        guard layout != .details, !syncing else { return }
+        guard !syncing else { return }
+        if isComputer { syncing = true; page.grid.selectionIndexPaths = Set(table.selectedRowIndexes.compactMap(page.path)); syncing = false; return }
+        guard layout != .details else { return }
         syncing = true; icons.selectionIndexPaths = Set(table.selectedRowIndexes.map { IndexPath(item: $0, section: 0) }); syncing = false
     }
     func iconsPicked() {
         guard !syncing else { return }
-        syncing = true; table.selectRowIndexes(IndexSet(icons.selectionIndexPaths.map(\.item)), byExtendingSelection: false); syncing = false
+        syncing = true; table.selectRowIndexes(IndexSet(isComputer ? page.grid.selectionIndexPaths.compactMap(page.row) : icons.selectionIndexPaths.map(\.item)), byExtendingSelection: false); syncing = false
         update()
     }
     @objc func details(_ sender: Any?) { layout = .details }
@@ -354,8 +361,9 @@ public final class ExplorerViewController: NSViewController {
         show(url, select: select, focusList: focusList)
     }
     private func show(_ url: URL, select: [String]? = nil, focusList: Bool = true) {
-        let same = url.path == folder.path
+        let same = url.path == folder.path, wasComputer = isComputer
         folder = url
+        if wasComputer != isComputer { showLayout() }
         if !same { clearSearch() } else if !filter.stringValue.isEmpty { search(after: 0) }
         if !isComputer { Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0) }; Self.recent = Array(Self.recent.prefix(12))
         defaults.set(url.path, forKey: "folder")
@@ -388,7 +396,7 @@ public final class ExplorerViewController: NSViewController {
     private func load(select: [String]?, keep: Bool) {
         loadId += 1
         let id = loadId, dir = folder
-        if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); message.isHidden = true; table.scroll(.zero) }
+        if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
         filter.placeholderString = "Search \(dir.path == "/" ? "this disk" : dir.lastPathComponent)"
         showTitle()
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
@@ -421,13 +429,13 @@ public final class ExplorerViewController: NSViewController {
         let text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         items = isComputer ? all.filter { text.isEmpty || $0.name.localizedStandardContains(text) } // in the order of the tree
             : Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: text)
-        table.reloadData(); icons.reloadData()
+        table.reloadData(); icons.reloadData(); page.reload()
         let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) || isComputer && select?.contains(items[$0].name) == true })
         table.selectRowIndexes(rows, byExtendingSelection: false)
         syncIcons()
         if select != nil, let first = rows.first {
             table.scrollRowToVisible(first)
-            if layout != .details { icons.layoutSubtreeIfNeeded(); icons.scrollToItems(at: [IndexPath(item: first, section: 0)], scrollPosition: .nearestHorizontalEdge) }
+            if layout != .details, !isComputer { icons.layoutSubtreeIfNeeded(); icons.scrollToItems(at: [IndexPath(item: first, section: 0)], scrollPosition: .nearestHorizontalEdge) }
         }
         let failed = !message.stringValue.isEmpty && message.tag == 0 && all.isEmpty && message.stringValue.isEmpty == false && failedToRead
         if !failed { message.stringValue = filter.stringValue.isEmpty ? Self.empty : searching ? "Searching…" : "No items match your search." }

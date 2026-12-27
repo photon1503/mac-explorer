@@ -37,7 +37,7 @@ final class Ribbon: NSView {
             b.widthAnchor.constraint(greaterThanOrEqualToConstant: 58).isActive = true
         }
         fold.target = self; fold.action = #selector(toggleFold(_:)); fold.imagePosition = .imageOnly; fold.refusesFirstResponder = true
-        fold.toolTip = "Show or hide the ribbon"; fold.setAccessibilityLabel("Show or hide the ribbon")
+        fold.toolTip = "Show or hide the ribbon (⌃F1)"; fold.setAccessibilityLabel("Show or hide the ribbon")
         body.drawsBackground = true; body.backgroundColor = Theme.ribbon; body.borderType = .noBorder
         body.hasHorizontalScroller = false; body.hasVerticalScroller = false; body.verticalScrollElasticity = .none
         for v in [row, fold, top, body, line] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
@@ -97,7 +97,7 @@ final class Ribbon: NSView {
         if isFolded { isFolded = false; onFold(false) }
         show(sender.tag)
     }
-    @objc private func toggleFold(_ sender: Any?) { isFolded.toggle(); onFold(isFolded) }
+    @objc func toggleFold(_ sender: Any?) { isFolded.toggle(); onFold(isFolded) }
     private func showFold() {
         height.constant = isFolded ? 0 : 88
         fold.image = Theme.symbol(isFolded ? "chevron.down" : "chevron.up", 11, Theme.dim, canvas: NSSize(width: 16, height: 14))

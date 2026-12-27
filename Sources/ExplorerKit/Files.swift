@@ -12,6 +12,9 @@ struct FileItem: Equatable {
     let size: Int64?
     let modified: Date?
     let type: String
+    /// For disks: the part that is used, and "10 GB free of 50 GB".
+    var used: Double? = nil
+    var space: String? = nil
 }
 
 struct Sorting: Equatable {

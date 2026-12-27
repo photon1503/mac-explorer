@@ -12,7 +12,8 @@ final class IconGrid: NSCollectionView {
     var onKey: (NSEvent) -> Bool = { _ in false }
     var onOpen: (Int) -> Void = { _ in }
     var onMenu: (Int?) -> NSMenu? = { _ in nil }
-    private func index(_ e: NSEvent) -> Int? { indexPathForItem(at: convert(e.locationInWindow, from: nil))?.item }
+    var rowOf: (IndexPath) -> Int? = { $0.item }
+    private func index(_ e: NSEvent) -> Int? { indexPathForItem(at: convert(e.locationInWindow, from: nil)).flatMap(rowOf) }
     override func keyDown(with event: NSEvent) { if !onKey(event) { super.keyDown(with: event) } }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2, let i = index(event) { onOpen(i) } else { super.mouseDown(with: event) }

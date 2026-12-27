@@ -17,11 +17,13 @@ struct Place {
     /// The row on the page of This Mac.
     var item: FileItem {
         let v = try? url.resourceValues(forKeys: isDisk ? [.volumeTotalCapacityKey, .volumeAvailableCapacityKey] : [.contentModificationDateKey])
-        var type = isShare ? "Network share" : isDisk ? "Disk" : "File folder"
+        let type = isShare ? "Network share" : isDisk ? "Disk" : "File folder"
+        var used: Double?, space: String?
         if isDisk, let all = v?.volumeTotalCapacity, all > 0, let free = v?.volumeAvailableCapacity {
-            type += ", \(ExplorerViewController.size(Int64(free))) free of \(ExplorerViewController.size(Int64(all)))"
+            used = 1 - Double(free) / Double(all)
+            space = "\(ExplorerViewController.size(Int64(free))) free of \(ExplorerViewController.size(Int64(all)))"
         }
-        return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: isDisk ? nil : v?.contentModificationDate, type: type)
+        return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: isDisk ? nil : v?.contentModificationDate, type: type + (space.map { ", " + $0 } ?? ""), used: used, space: space)
     }
 
     static func all() -> [Place] {

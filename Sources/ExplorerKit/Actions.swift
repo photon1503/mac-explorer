@@ -140,6 +140,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         ribbon.update()
     }
 
+    @objc func toggleRibbon(_ sender: Any?) { ribbon.toggleFold(sender) }
     @objc func selectAllItems(_ sender: Any?) { table.selectAll(nil); focusList() }
     @objc func selectNone(_ sender: Any?) { table.deselectAll(nil); focusList() }
     @objc func invertSelection(_ sender: Any?) {
@@ -360,6 +361,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         case #selector(ejectDisk(_:)): return ejectable != nil && !busy
         case #selector(undo(_:)): return !Self.undoLog.isEmpty && !busy
         case #selector(newFolder(_:)), #selector(newTextFile(_:)): return canWrite
+        case #selector(toggleRibbon(_:)): item.state = ribbon.isFolded ? .off : .on; return true
         case #selector(toggleHidden(_:)): item.state = showHidden ? .on : .off; return true
         default: return true
         }

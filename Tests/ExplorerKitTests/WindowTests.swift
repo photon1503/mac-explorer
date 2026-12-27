@@ -99,6 +99,9 @@ final class WindowTests: TempCase {
         vc.pathBar.crumbs[0].performClick(nil); wait { self.vc.isComputer && !self.vc.items.isEmpty }; settle(); picture("this-mac")
         XCTAssertEqual(window.title, "This Mac — Simple Explorer"); XCTAssertTrue(vc.tree.outline.item(atRow: vc.tree.outline.selectedRow) as? TreeNode === vc.tree.computer)
         let disk = try XCTUnwrap(vc.items.firstIndex { $0.url.path == "/" }); XCTAssertTrue(vc.items[disk].type.contains("free of"), vc.items[disk].type)
+        XCTAssertEqual(vc.page.groups.first?.title, "Folders"); XCTAssertEqual(vc.page.groups.flatMap(\.rows).sorted(), Array(vc.items.indices)); XCTAssertTrue(window.firstResponder === vc.page.grid)
+        XCTAssertEqual(vc.page.groups.last?.title, "Devices and drives"); let tile = try XCTUnwrap(vc.page.path(disk))
+        vc.page.grid.selectionIndexPaths = [tile]; vc.iconsPicked(); XCTAssertEqual(vc.selection.map(\.url.path), ["/"]); XCTAssertNotNil(vc.selection[0].used)
         // Nothing here may touch the places themselves.
         vc.table.selectRowIndexes([0], byExtendingSelection: false); let first = vc.items[0].url
         vc.deleteItems(nil); vc.renameItem(nil); vc.cut(nil); vc.newFolder(nil); vc.zipItems(nil); let to = NSMenuItem(); to.representedObject = at("Downloads"); vc.moveToFolder(to); settle()
@@ -107,7 +110,20 @@ final class WindowTests: TempCase {
         vc.table.selectRowIndexes([disk], byExtendingSelection: false); vc.openSelection(nil); wait { self.vc.folder.path == "/" && !self.vc.items.isEmpty }
         vc.goUp(nil); wait { self.vc.isComputer && self.vc.selection.first?.url.path == "/" }
         vc.goUp(nil); XCTAssertTrue(vc.isComputer); vc.typed("~"); vc.typed("this mac"); XCTAssertTrue(vc.isComputer)
-        vc.largeIcons(nil); settle(); picture("this-mac-icons")
+        window.appearance = NSAppearance(named: .darkAqua); settle(); picture("this-mac-dark")
+        vc.open(at("Documents")); wait { self.vc.items.count == 6 }; settle(0.2); XCTAssertTrue(window.firstResponder === vc.table); XCTAssertFalse(vc.table.isHiddenOrHasHiddenAncestor)
+    }
+    func testDeleteInTheTree() throws {
+        func titles(_ n: TreeNode) -> [String] { let m = NSMenu(); vc.fillTreeMenu(m, n); return m.items.map(\.title) }
+        for n in vc.tree.tops + [vc.tree.computer, vc.tree.network] { XCTAssertFalse(titles(n).contains("Delete"), n.title) }
+        let above = TreeNode("Users", URL(fileURLWithPath: "/Users"), nil); XCTAssertFalse(titles(above).contains("Delete"), "holds the home folder")
+        vc.moveToTrash = { try FileManager.default.moveItem(at: $0, to: self.at("trash-" + $0.lastPathComponent)) }
+        openFolder("Documents/Letters")
+        let n = TreeNode("Letters", at("Documents/Letters"), nil), m = NSMenu(); vc.fillTreeMenu(m, n)
+        let i = try XCTUnwrap(m.items.first { $0.title == "Delete" })
+        answers = [1]; vc.deleteItem(i); settle(); XCTAssertTrue(Operations.exists(n.url), "not without a yes"); XCTAssertEqual(asked.count, 1)
+        answers = [0]; vc.deleteItem(i); wait { !Operations.exists(n.url) && !self.vc.busy }; settle()
+        XCTAssertEqual(vc.folder.path, at("Documents").path); XCTAssertEqual(text("trash-Letters/a.txt"), "AAA"); XCTAssertFalse(vc.items.contains { $0.name == "Letters" }); XCTAssertEqual(asked.count, 2)
     }
     func testQuickLook() throws {
         func press(_ code: UInt16, _ s: String) -> NSEvent { NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code)! }
