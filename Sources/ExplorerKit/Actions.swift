@@ -316,7 +316,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         if item.size == nil {
             DispatchQueue.global(qos: .utility).async {
                 var sum: Int64 = 0
-                let all = FileManager.default.enumerator(at: item.url.resolvingSymlinksInPath(), includingPropertiesForKeys: [.fileSizeKey])
+                let all = FileManager.default.enumerator(at: Files.real(item.url), includingPropertiesForKeys: [.fileSizeKey])
                 while !stop, let u = all?.nextObject() as? URL { sum += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
                 let total = sum
                 DispatchQueue.main.async { if !stop { fill(Self.size(total)) } }

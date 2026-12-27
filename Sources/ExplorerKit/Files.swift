@@ -31,9 +31,16 @@ enum Files {
     static func child(_ dir: URL, _ name: String) -> URL { dir.appendingPathComponent(name, isDirectory: false) }
     static func parent(_ url: URL) -> URL { clean(url.deletingLastPathComponent()) }
 
+    /// The location with all links followed. Foundation's own way turns /private/tmp back into the link /tmp.
+    static func real(_ url: URL) -> URL {
+        guard let p = realpath(url.path, nil) else { return url }
+        defer { free(p) }
+        return URL(fileURLWithPath: String(cString: p), isDirectory: false)
+    }
+
     static func list(_ dir: URL) throws -> [FileItem] {
         // Asking for all details at once matters on network shares.
-        try FileManager.default.contentsOfDirectory(at: dir.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys))
+        try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
             .map { item(child(dir, $0.lastPathComponent), known: $0) }
     }
 
@@ -41,7 +48,7 @@ enum Files {
         let own = try? (known ?? url).resourceValues(forKeys: keys)
         let isLink = own?.isSymbolicLink ?? false
         // A link shows what it points to, as in Windows; a broken one shows itself.
-        let target = isLink ? (try? url.resolvingSymlinksInPath().resourceValues(forKeys: keys)) ?? own : own
+        let target = isLink ? (try? real(url).resourceValues(forKeys: keys)) ?? own : own
         let isPackage = target?.isPackage ?? false
         let isFolder = (target?.isDirectory ?? false) && !isPackage
         let name = url.lastPathComponent

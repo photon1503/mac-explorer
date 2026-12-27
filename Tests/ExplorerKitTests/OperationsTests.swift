@@ -83,6 +83,7 @@ final class OperationsTests: TempCase {
         XCTAssertEqual(Place.clouds(["OneDrive-Personal", "OneDrive-Work"]).map(\.title), ["OneDrive (Personal)", "OneDrive (Work)"])
     }
     func testListThroughALink() throws {
+        XCTAssertTrue(Files.item(URL(fileURLWithPath: "/tmp")).isFolder); XCTAssertNoThrow(try Files.list(URL(fileURLWithPath: "/tmp")))
         try FileManager.default.createSymbolicLink(at: at("way"), withDestinationURL: at("a"))
         XCTAssertEqual(try Files.list(at("way")).map(\.url.path).sorted(), [at("way/deep").path, at("way/one.txt").path])
     }

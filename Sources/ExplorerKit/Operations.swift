@@ -39,7 +39,7 @@ enum Operations {
     /// Whether `url` is `folder` or lies somewhere below it, with links resolved.
     static func isInside(_ url: URL, _ folder: URL) -> Bool {
         guard isRealFolder(folder) else { return false }
-        var at = url.resolvingSymlinksInPath()
+        var at = Files.real(url)
         while true {
             if same(at, folder) { return true }
             if at.path == "/" || at.path.isEmpty { return false }

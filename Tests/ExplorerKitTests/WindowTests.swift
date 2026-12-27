@@ -132,15 +132,14 @@ final class WindowTests: TempCase {
         XCTAssertFalse(vc.tree.places.first { $0.url.path == "/" }!.canEject)
         let v = vc.tree.places.first { $0.title == "ExplorerTest" }!.url
         vc.open(v); settle(); XCTAssertEqual(vc.ejectable, v); picture("disk")
-        let t = Date(); vc.ejectDisk(nil); for _ in 0..<3 where vc.note != nil { settle(8); print("EJECTING", Date().timeIntervalSince(t), vc.note ?? "done", asked) }; wait("ejected") { !self.vc.tree.places.contains { $0.title == "ExplorerTest" } }
+        let t = Date(); vc.ejectDisk(nil); while vc.note != nil, Date().timeIntervalSince(t) < 40 { settle(0.5) }; print("EJECTING", Date().timeIntervalSince(t)); wait("ejected") { !self.vc.tree.places.contains { $0.title == "ExplorerTest" } }
         XCTAssertFalse(Files.isFolder(v)); XCTAssertEqual(asked, []); XCTAssertNotEqual(vc.folder.path, v.path)
     }
     /// Needs a file server: SMB_TEST=smb://name:password@localhost/share
     func testRealServer() throws {
         guard let s = ProcessInfo.processInfo.environment["SMB_TEST"] else { throw XCTSkip("no file server given") }
-        vc.mount = { Network.mount($0, open: [kNAUIOptionKey: kNAUIOptionNoUI], options: [kNetFSAllowLoopbackKey: true]) }
+        vc.mount = { Network.mount($0, open: [kNAUIOptionKey: kNAUIOptionNoUI, kNetFSAllowLoopbackKey: true]) }
         vc.askAddress = { _ in s }
-        print("RAW", Network.mount(Network.address(s)!, open: [kNAUIOptionKey: kNAUIOptionNoUI], options: [kNetFSAllowLoopbackKey: true]))
         vc.connectToServer(nil); wait("connect") { self.vc.note == nil }
         XCTAssertEqual(asked, []); XCTAssertTrue(vc.folder.path.hasPrefix("/Volumes/"), vc.folder.path); let share = vc.folder
         print("SERVERS", vc.defaults.stringArray(forKey: "servers") ?? []); XCTAssertEqual(vc.ejectable, share)

@@ -447,7 +447,7 @@ public final class ExplorerViewController: NSViewController {
                 }
                 var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants, .producesRelativePathURLs]
                 if !hidden { options.insert(.skipsHiddenFiles) }
-                let walk = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil, options: options)
+                let walk = FileManager.default.enumerator(at: Files.real(dir), includingPropertiesForKeys: nil, options: options)
                 while !stop, hits.count < 5000 {
                     guard let url = autoreleasepool(invoking: { walk?.nextObject() as? URL }) else { break }
                     if url.lastPathComponent.localizedStandardContains(text) { hits.append(Files.item(Files.child(dir, url.relativePath))) }
