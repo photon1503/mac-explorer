@@ -168,7 +168,7 @@ final class WindowTests: TempCase {
         // The panel finds its controller through the key window, which a test on a server does not have. CI checks that part in the real app.
         if NSApp.keyWindow == nil { vc.beginPreviewPanelControl(p); p.reloadData() }
         wait { p.isVisible && p.dataSource === self.vc }
-        XCTAssertEqual(vc.numberOfPreviewItems(in: p), 1); XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "notes.txt")
+        XCTAssertEqual(vc.numberOfPreviewItems(in: p), 1); wait("notes.txt") { (p.currentPreviewItem as? NSURL)?.lastPathComponent == "notes.txt" }
         XCTAssertTrue(vc.previewPanel(p, handle: press(125, String(UnicodeScalar(NSDownArrowFunctionKey)!)))); settle(0.3)
         XCTAssertEqual((p.currentPreviewItem as? NSURL)?.lastPathComponent, "photo.jpg", "arrow keys go on")
         vc.quickLook(nil); wait { !p.isVisible }

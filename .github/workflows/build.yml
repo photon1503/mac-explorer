@@ -15,12 +15,22 @@ jobs:
         run: |
           mkdir -p "$PWD/pictures"
           PICTURES="$PWD/pictures" swift test
-      - name: README pictures
-        run: CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pictures
+          path: pictures
+  readme:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: README pictures
+        run: mkdir -p pictures && CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: readme
           path: pictures
   network:
     # A real file server on the same Mac, with a throw-away account.
@@ -100,7 +110,7 @@ jobs:
           path: app
   release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [test, network, build]
+    needs: [test, readme, network, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
