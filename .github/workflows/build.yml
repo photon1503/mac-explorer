@@ -101,7 +101,11 @@ jobs:
           say() { osascript -e "tell application \"System Events\" to tell process \"SimpleExplorer\" to $1"; }
           names() { sleep 1.5; got=$(say 'get name of every window'); echo "REAL $1: $got"; screencapture -x "app/real-$1.png"; [[ "$got" == $2 ]] || { echo "error: expected $2"; exit 1; }; }
           say 'keystroke "t" using command down'; sleep 1; say 'key code 126 using command down'; names two-tabs 'demo*'
-          say 'keystroke "q" using command down'; sleep 2; ! pgrep -x SimpleExplorer
+          say 'keystroke "q" using command down'; sleep 0.3; screencapture -x app/real-quit.png; sleep 2; names quit-once 'demo*'
+          say 'keystroke "q" using command down'; say 'keystroke "q" using command down'; sleep 2; if pgrep -x SimpleExplorer; then echo "error: two presses did not quit"; exit 1; fi
+          open -n "build/Simple Explorer.app"; sleep 4; names started-again 'demo*'
+          osascript -e 'tell application "System Events"' -e 'key down command' -e 'key down "q"' -e 'delay 1.6' -e 'key up "q"' -e 'key up command' -e 'end tell'
+          sleep 2; if pgrep -x SimpleExplorer; then echo "error: holding did not quit"; exit 1; fi; echo "REAL quit by holding"
           open -n "build/Simple Explorer.app"; sleep 4; names restored 'demo*'
           say 'key code 48 using control down'; names restored-other-tab 'Letters*'
           say 'keystroke "w" using {command down, shift down}'; names closed ''

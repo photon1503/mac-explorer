@@ -171,6 +171,15 @@ final class WindowTests: TempCase {
         let end = Date().addingTimeInterval(5); while (gone != nil || tabs != nil), Date() < end { autoreleasepool { settle(0.1) } }
         XCTAssertNil(tabs); XCTAssertNil(gone, "the app now runs on after its last window")
     }
+    func testQuitNeedsHoldingOrTwoPresses() {
+        func event(_ t: NSEvent.EventType, _ code: UInt16 = 12, again: Bool = false) -> NSEvent { NSEvent.keyEvent(with: t, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: again, keyCode: code)! }
+        let g = QuitGuard(); var quits = 0; g.quit = { quits += 1 }; g.holdTime = 0.3; g.lingers = 0.3
+        g.ask(event(.keyDown)); XCTAssertNotNil(g.panel); g.ask(event(.keyDown, again: true)); g.released(event(.keyUp, 13)); g.released(event(.keyUp)); settle(0.1); XCTAssertNotNil(g.panel)
+        settle(0.6); XCTAssertNil(g.panel); XCTAssertEqual(quits, 0, "one press")
+        g.ask(event(.keyDown)); g.released(event(.keyUp)); g.ask(event(.keyDown)); XCTAssertEqual(quits, 1, "two presses"); XCTAssertNil(g.panel)
+        g.ask(event(.keyDown)); settle(0.6); XCTAssertEqual(quits, 1, "not before the keys are up"); g.released(event(.keyUp)); XCTAssertEqual(quits, 2, "held")
+        g.ask(nil); XCTAssertEqual(quits, 3, "from the menu")
+    }
     func testAbout() throws {
         vc.ribbon.about.performClick(nil); let w = try XCTUnwrap(About.window); settle(0.3); XCTAssertTrue(w.isVisible)
         let old = window; window = w; picture("about"); window = old; w.close()

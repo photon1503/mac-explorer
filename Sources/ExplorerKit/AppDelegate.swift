@@ -90,12 +90,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc func checkForUpdates(_ sender: Any?) { Updater.shared.check() }
     @objc func toggleAutoUpdate(_ sender: Any?) { Updater.shared.isAutomatic.toggle() }
+    @objc func quit(_ sender: Any?) { QuitGuard.shared.ask(NSApp.currentEvent) }
+    @objc func toggleQuitWarning(_ sender: Any?) { QuitGuard.shared.isOn.toggle() }
     @objc func toggleHotKey(_ sender: Any?) { HotKey.shared.isOn.toggle() }
     @objc func toggleLogin(_ sender: Any?) {
         do { try LoginItem.toggle() } catch { NSAlert(error: error).runModal() }
     }
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleAutoUpdate(_:)) { item.state = Updater.shared.isAutomatic ? .on : .off }
+        if item.action == #selector(toggleQuitWarning(_:)) { item.state = QuitGuard.shared.isOn ? .on : .off }
         if item.action == #selector(toggleHotKey(_:)) { item.state = HotKey.shared.isOn ? .on : .off }
         if item.action == #selector(toggleLogin(_:)) { item.state = LoginItem.isOn ? .on : .off; return LoginItem.isAvailable }
         return true
@@ -134,7 +137,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("Open from Any App with ⌃⌘E", #selector(toggleHotKey(_:)), "", []), ("Start at Login", #selector(toggleLogin(_:)), "", []), nil,
             ("Hide Simple Explorer", #selector(NSApplication.hide(_:)), "h", .command),
             ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), nil,
-            ("Quit Simple Explorer", #selector(NSApplication.terminate(_:)), "q", .command),
+            ("Warn Before Quitting (⌘Q)", #selector(toggleQuitWarning(_:)), "", []), ("Quit Simple Explorer", #selector(quit(_:)), "q", .command),
         ])
         add("File", [
             ("New Window", #selector(newWindow(_:)), "n", .command), ("New Tab", #selector(newTab(_:)), "t", .command), ("New Folder", #selector(VC.newFolder(_:)), "n", [.command, .shift]),

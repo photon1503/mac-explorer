@@ -115,6 +115,7 @@ in your local network. Without that permission no servers appear.
 | ⌘E | Eject the disk or share that is open |
 | ⌘N / ⌘T | New window, new tab |
 | ⌘W / ⌃⇥ / ⌃⇧⇥ | Close tab, next tab, previous tab |
+| Hold ⌘Q, or press it twice | Quit |
 | ⌘1 / ⌘2 / ⌘3 | Details, medium icons, large icons |
 
 Dragging moves files on the same disk and copies them to another one. Hold Option to copy.
