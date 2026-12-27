@@ -1,6 +1,6 @@
 # Simple Explorer
 
-**The Windows 10 File Explorer, for the Mac.** If Finder never felt right to you, this puts back what
+**A simple file manager for the Mac, for people who miss the way Windows does it.** If Finder never felt right to you, this puts back what
 you miss: a folder tree, an address bar you can type in, folders before files, and a real Cut and Paste.
 It is a small native app, written in Swift, free of other dependencies, for macOS 12 or later.
 
@@ -126,3 +126,8 @@ Dragging moves files on the same disk and copies them to another one. Hold Optio
 ## License
 
 [MIT](LICENSE), © 2026 Gerald Hitz
+
+## Trademarks
+
+Simple Explorer is an independent project, not affiliated with or endorsed by Microsoft.
+Microsoft and Windows are trademarks of the Microsoft group of companies.
