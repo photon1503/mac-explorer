@@ -149,7 +149,7 @@ final class FKeySettings: NSObject {
         }); columns.spacing = 24
         let sets = NSStackView(views: [NSTextField(labelWithString: "Set all like:")] + FKeys.presets.enumerated().map { i, p in let b = NSButton(title: p.0, target: self, action: #selector(preset(_:))); b.tag = i; return b })
         let hint = NSTextField(wrappingLabelWithString: "On most Mac keyboards, hold fn to use these keys, or turn on “Use F1, F2, etc. keys as standard function keys” under System Settings > Keyboard. macOS itself uses F11 to show the desktop.")
-        hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor; hint.widthAnchor.constraint(equalToConstant: 440).isActive = true
+        hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor; hint.widthAnchor.constraint(equalToConstant: 416).isActive = true
         bar.target = self; bar.action = #selector(toggleBar(_:))
         let all = NSStackView(views: [columns, sets, bar, hint]); all.orientation = .vertical; all.alignment = .leading; all.spacing = 16; all.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
         let w = NSPanel(contentRect: NSRect(origin: .zero, size: all.fittingSize), styleMask: [.titled, .closable], backing: .buffered, defer: false)
