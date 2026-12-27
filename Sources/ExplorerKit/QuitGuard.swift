@@ -11,7 +11,8 @@ final class QuitGuard {
     }
     private(set) var panel: NSPanel?
     private let label = NSTextField(labelWithString: "")
-    private var key: UInt16?, held = false, timer: Timer?, monitor: Any?
+    private(set) var held = false
+    private var key: UInt16?, timer: Timer?, monitor: Any?
 
     /// `event` is what chose the menu item.
     func ask(_ event: NSEvent?) {

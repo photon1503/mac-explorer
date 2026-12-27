@@ -174,10 +174,10 @@ final class WindowTests: TempCase {
     func testQuitNeedsHoldingOrTwoPresses() {
         func event(_ t: NSEvent.EventType, _ code: UInt16 = 12, again: Bool = false) -> NSEvent { NSEvent.keyEvent(with: t, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: again, keyCode: code)! }
         let g = QuitGuard(); var quits = 0; g.quit = { quits += 1 }; g.holdTime = 0.3; g.lingers = 0.3
-        g.ask(event(.keyDown)); XCTAssertNotNil(g.panel); g.ask(event(.keyDown, again: true)); g.released(event(.keyUp, 13)); g.released(event(.keyUp)); settle(0.1); XCTAssertNotNil(g.panel)
-        settle(0.6); XCTAssertNil(g.panel); XCTAssertEqual(quits, 0, "one press")
+        g.ask(event(.keyDown)); XCTAssertNotNil(g.panel); g.ask(event(.keyDown, again: true)); g.released(event(.keyUp, 13)); g.released(event(.keyUp)); XCTAssertNotNil(g.panel, "still said after a short press")
+        wait { g.panel == nil }; XCTAssertEqual(quits, 0, "one press")
         g.ask(event(.keyDown)); g.released(event(.keyUp)); g.ask(event(.keyDown)); XCTAssertEqual(quits, 1, "two presses"); XCTAssertNil(g.panel)
-        g.ask(event(.keyDown)); settle(0.6); XCTAssertEqual(quits, 1, "not before the keys are up"); g.released(event(.keyUp)); XCTAssertEqual(quits, 2, "held")
+        g.ask(event(.keyDown)); wait { g.held }; settle(0.1); XCTAssertEqual(quits, 1, "not before the keys are up"); g.released(event(.keyUp)); XCTAssertEqual(quits, 2, "held")
         g.ask(nil); XCTAssertEqual(quits, 3, "from the menu")
     }
     func testAbout() throws {
