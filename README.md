@@ -13,6 +13,10 @@ Large icons with the preview pane:
 
 ![Large icons and preview pane](docs/icons-light.png)
 
+Two folders side by side:
+
+![Two folders side by side](docs/two-folders.png)
+
 "This Mac" with folders, disks and network locations:
 
 ![This Mac](docs/this-mac.png)
@@ -30,7 +34,13 @@ Large icons with the preview pane:
 - Folders always first, file extensions always shown
 - Cut, copy and paste, also to and from Finder
 - Drag and drop to and from other apps
-- Search in the open folder and everything below it
+- Copies show progress, speed and time left, can be cancelled, and run beside your other work
+- Two folders side by side, each with its own address bar
+- Rename several files at once: numbers, find and replace, or dates, with a preview of the new names
+- Search in the open folder and everything below it, also by kind, date and size
+- Folder sizes: what takes the space, largest first
+- Properties of one item or of everything selected together
+- Open in Terminal
 - Network shares: finds the servers in your network, connects by address (`smb://server/share` or `\\server\share`)
 - iCloud Drive, Google Drive, OneDrive, Nextcloud and other cloud drives in the folder tree
 - Eject for disks and shares
@@ -105,7 +115,9 @@ in your local network. Without that permission no servers appear.
 | ⌃F1 | Show or hide the ribbon |
 | Backspace | Up one folder |
 | ⌘Backspace | Move to Trash |
-| F2 | Rename |
+| F2 | Rename one item, or all that are selected |
+| ⇧⌘D | Two folders side by side |
+| F6 | Go to the other side |
 | F5 | Refresh |
 | ⌘F | Search |
 | ⌘L | Type a path |

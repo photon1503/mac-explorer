@@ -242,7 +242,7 @@ public final class ExplorerViewController: NSViewController {
         bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[lead == nil ? 3 : 2])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 120); filterWidth.isActive = true
+        filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 100); filterWidth.isActive = true
         narrowButton.target = self; narrowButton.action = #selector(narrowMenu(_:)); narrowButton.refusesFirstResponder = true; narrowButton.setAccessibilityLabel("Search filters")
         narrowButton.widthAnchor.constraint(equalToConstant: 28).isActive = true; narrowButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         buttons.append((narrowButton, { [unowned self] in !self.isComputer }))
@@ -410,7 +410,7 @@ public final class ExplorerViewController: NSViewController {
         guard second == nil else { return }
         let v = ExplorerViewController(folder: url, defaults: defaults, lead: self)
         v.ask = ask; v.moveToTrash = moveToTrash; v.mount = mount; v.askAddress = askAddress
-        second = v; addChild(v); pairReady = false; filterWidth.constant = 120
+        second = v; addChild(v); pairReady = false; filterWidth.constant = 100; pathBar.isShort = true; v.pathBar.isShort = true
         pair.addArrangedSubview(v.view); placeSides(); view.needsLayout = true; markSide(); showTitle()
     }
     private func placeSides() {
@@ -427,7 +427,7 @@ public final class ExplorerViewController: NSViewController {
         if v.renaming != nil { view.window?.makeFirstResponder(nil) }
         secondActive = false; second = nil; v.lead = nil
         v.view.removeFromSuperview(); v.removeFromParent()
-        filterWidth.constant = 200; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
+        filterWidth.constant = 200; pathBar.isShort = false; pair.adjustSubviews(); markSide(); showTitle(); ribbon?.update()
     }
     private func focusMoved(_ r: NSResponder?) {
         guard let s = second, let v = r as? NSView else { return }

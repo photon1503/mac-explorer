@@ -59,9 +59,13 @@ final class PathBar: NSView, NSTextFieldDelegate {
     }
     override func mouseDown(with event: NSEvent) { edit() }
 
+    /// Only the open folder and "…" for the one above it, where there is little room.
+    var isShort = false { didSet { if isShort != oldValue, let r = root { show(url, root: r) } } }
+    private var root: Place?
+
     /// Starts at the disk or home folder that the tree shows.
     func show(_ url: URL, root: Place) {
-        self.url = url; icon.image = root.icon
+        self.url = url; self.root = root; icon.image = root.icon
         crumbs = []
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         func add(_ title: String, _ at: URL) {
@@ -73,6 +77,11 @@ final class PathBar: NSView, NSTextFieldDelegate {
             crumbs.append(b); stack.addArrangedSubview(b)
         }
         func arrow() { let a = NSTextField(labelWithString: "›"); a.textColor = Theme.dim; stack.addArrangedSubview(a) }
+        if isShort, url.path != root.url.path {
+            add("…", Files.parent(url)); arrow(); add(url.lastPathComponent, url)
+            if field.currentEditor() == nil { finish() }
+            return
+        }
         if root.inComputer { add(Place.computer.title, Files.computer); arrow() }
         add(root.title, root.url)
         var at = root.url
