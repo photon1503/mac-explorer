@@ -17,7 +17,7 @@ extension ExplorerViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
     public func numberOfPreviewItems(in p: QLPreviewPanel!) -> Int { selection.count }
     public func previewPanel(_ p: QLPreviewPanel!, previewItemAt i: Int) -> QLPreviewItem! {
         let s = selection
-        return s.indices.contains(i) ? s[i].url as NSURL : nil
+        return s.indices.contains(i) ? local(s[i]) as NSURL? : nil
     }
     public func previewPanel(_ p: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         // Up and down move through the list; left and right stay with the panel, for several files.

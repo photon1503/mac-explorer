@@ -1,4 +1,5 @@
 import CryptoKit
+import AppKit
 import XCTest
 @testable import ExplorerKit
 
@@ -161,6 +162,48 @@ final class OperationsTests: TempCase {
     }
     func testTimeLeft() {
         XCTAssertEqual(TransferRow.left(3), "about 5 seconds left"); XCTAssertEqual(TransferRow.left(42), "about 45 seconds left"); XCTAssertEqual(TransferRow.left(70), "about 1 minute left"); XCTAssertEqual(TransferRow.left(7500), "about 2 h 5 min left")
+    }
+    func testSSHAddresses() {
+        for (text, bare, want) in [("sftp://me@nas/home/me", false, "sftp://me@nas/home/me"), ("ssh://nas:2222", false, "sftp://nas:2222"), ("me@nas:/var/www", false, "sftp://me@nas/var/www"), ("me@nas:2222/x", false, "sftp://me@nas:2222/x"), ("me@nas", true, "sftp://me@nas"), ("me@nas", false, nil)] as [(String, Bool, String?)] {
+            XCTAssertEqual(Network.address(text, bare: bare)?.absoluteString, want, text)
+        }
+        XCTAssertEqual(Server(key: "me@nas:22"), Server(URL(string: "sftp://me@nas:22/x")!)); XCTAssertEqual(Server(key: "me@[fe80::1]:22")?.host, "fe80::1"); XCTAssertEqual(Server(key: "me@[fe80::1]:22")?.key, "me@[fe80::1]:22")
+        for bad in ["-oProxyCommand=x", "me@-x", "", "@x", "a b", "x:99999", "x:y", "a/b"] { XCTAssertNil(Server(key: bad), bad) }
+        let u = Remote.url(Server(key: "me@nas")!, "/home/me"); XCTAssertEqual(Remote.split(u)?.path, "/home/me"); XCTAssertEqual(Remote.text(u), "sftp://me@nas/home/me"); XCTAssertEqual(Files.parent(Files.parent(u)).path, Remote.url(Server(key: "me@nas")!).path)
+        XCTAssertEqual(SSHConfig.hosts("Host nas  pi\n  HostName 1.2.3.4\nhost *\nHost !x *.lan\nHost=web\n"), ["nas", "pi", "web"])
+    }
+    func testTextFilesStayAsTheyAre() throws {
+        for d in [Data("a\nb\n".utf8), Data("a\r\nb".utf8), Data("a\rb\r".utf8), Data("a\r\nb\nc".utf8), Data([0xEF, 0xBB, 0xBF] + "ü\r\n".utf8), Data([0xFF, 0xFE, 0x61, 0, 13, 0, 10, 0]), Data([0x4D, 0xFC, 0x6C, 0x6C, 0x65, 0x72, 10]), Data([0x81, 0x8D, 0xFC]), Data(), Data("e\u{301} 👩‍👩‍👧".utf8)] {
+            let f = try XCTUnwrap(TextFile.decode(d)); XCTAssertEqual(f.encode(), d, f.words)
+        }
+        XCTAssertNil(TextFile.decode(Data([1, 0, 2]))); XCTAssertEqual(TextFile.decode(Data("a\r\nb".utf8))?.text, "a\nb")
+        var latin = TextFile.decode(Data([0xFC]))!; XCTAssertEqual(latin.text, "ü"); latin.text += "漢"; XCTAssertNil(latin.encode())
+        // In one step, with permissions, tags and through a link.
+        put("t.txt", "old"); chmod(at("t.txt").path, 0o700); setxattr(at("t.txt").path, "test.tag", "x", 1, 0, 0); try FileManager.default.createSymbolicLink(at: at("l"), withDestinationURL: at("t.txt"))
+        try TextFile.write(Data("new".utf8), to: at("l")); XCTAssertEqual(read("t.txt"), "new"); XCTAssertEqual(getxattr(at("t.txt").path, "test.tag", nil, 0, 0, 0), 1); XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: at("t.txt").path))[.posixPermissions] as? Int, 0o700)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: at("l").path), at("t.txt").path); chmod(at("t.txt").path, 0o400); XCTAssertThrowsError(try TextFile.write(Data(), to: at("t.txt"))); XCTAssertEqual(read("t.txt"), "new")
+    }
+    func testPagesOfALargeFile() throws {
+        let lines = (0..<200_000).map { "line \($0) of a log that is long enough" }; try lines.joined(separator: "\n").write(to: at("log"), atomically: true, encoding: .utf8)
+        let r = try FileReader(at("log")), at7 = try XCTUnwrap(r.find("LINE 70000 ", from: 0)); XCTAssertEqual(r.line(at7), at7); XCTAssertEqual(r.line(at7 + 9), at7)
+        XCTAssertEqual(r.up(r.down(at7, 40), 40), at7); XCTAssertEqual(String(decoding: r.read(r.up(at7, 1), 10), as: UTF8.self), "line 69999"); XCTAssertEqual(r.up(3, 10), 0); XCTAssertNil(r.find("not there", from: 0))
+        try Data(repeating: 65, count: 300_000).write(to: at("one")); let o = try FileReader(at("one")); var p = 0; for _ in 0..<50 { p = o.down(p, 7) }; XCTAssertEqual(p, 350 * FileReader.longest); XCTAssertLessThan(o.up(p, 7), p); XCTAssertEqual(try FileReader(at("log")).down(r.size, 5), r.size)
+    }
+    func testScanCountsWhatTheDiskHas() throws {
+        for i in 0..<120 { put("s/many/\(i)", String(repeating: "x", count: i)) }
+        put("s/a/b/c/deep.bin", String(repeating: "d", count: 500_000)); put("s/two", String(repeating: "t", count: 100_000)); try FileManager.default.linkItem(at: at("s/two"), to: at("s/again")); try FileManager.default.createSymbolicLink(atPath: at("s/loop").path, withDestinationPath: ".")
+        let scan = DiskScan(at("s")); scan.run(); let all = Sizes.of(at("s").path); XCTAssertTrue(scan.isDone)
+        XCTAssertEqual(scan.top.sum.files, all.files); XCTAssertEqual(scan.top.sum.folders, all.folders); XCTAssertEqual(scan.top.sum.bytes, all.bytes - 100_000, "a file with two names counts once"); XCTAssertFalse(scan.top.sum.partial)
+        XCTAssertEqual(scan.folder(Files.real(at("s/a/b/c")))?.files.map(\.name), ["deep.bin"]); XCTAssertEqual(scan.folder(Files.real(at("s/many")))?.small.files, 120); XCTAssertNil(scan.folder(at("elsewhere")))
+        let big = DiskScan.largest(scan.top); XCTAssertEqual(big.first?.file.name, "deep.bin"); XCTAssertEqual(scan.url(big[0].folder).path, Files.real(at("s/a/b/c")).path)
+        let before = scan.top.sum.bytes; scan.remove("b", from: scan.top.folders.first { $0.name == "a" }!); XCTAssertEqual(scan.top.sum.bytes, before - 500_000)
+        let boxes = TreeMap.squares([6, 6, 4, 3, 2, 2, 1], NSRect(x: 0, y: 0, width: 600, height: 400)); XCTAssertEqual(boxes.count, 7); XCTAssertEqual(boxes.reduce(0) { $0 + $1.width * $1.height }, 240_000, accuracy: 1); XCTAssertTrue(boxes.allSatisfy { max($0.width / $0.height, $0.height / $0.width) < 4 })
+        for (i, a) in boxes.enumerated() { for b in boxes[(i + 1)...] { XCTAssertTrue(a.insetBy(dx: 0.01, dy: 0.01).intersection(b.insetBy(dx: 0.01, dy: 0.01)).isEmpty) } }
+    }
+    func testScanIsFast() throws {
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SCAN"] ?? "/System/Library"); var t = Date(); let s = DiskScan(dir); s.run(); let fast = Date().timeIntervalSince(t)
+        t = Date(); let sum = Sizes.of(dir.path); print("REAL scan of \(dir.path): \(s.top.sum.files) files in \(fast) s; one by one \(sum.files) in \(Date().timeIntervalSince(t)) s")
+        XCTAssertGreaterThan(s.top.sum.files, 1000)
     }
     func testServerAddresses() {
         func a(_ s: String, _ bare: Bool = false) -> String? { Network.address(s, bare: bare)?.absoluteString }

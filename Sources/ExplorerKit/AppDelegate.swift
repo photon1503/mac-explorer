@@ -6,7 +6,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func applicationDidFinishLaunching(_ note: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false // the tabs are our own
-        NSApp.mainMenu = Self.menu()
+        NSApp.mainMenu = Self.menu(); FKeys.apply(to: NSApp.mainMenu!)
         // A folder given on the command line opens instead of the last one.
         let given = CommandLine.arguments.dropFirst().first { $0.hasPrefix("/") }
         if let given = given { openWindow(URL(fileURLWithPath: given)) } else if !LoginItem.startedUs { restore() }
@@ -24,7 +24,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !some { comeForward() }
         return some
     }
-    public func applicationWillTerminate(_ note: Notification) { if !windows.isEmpty { save() } }
+    public func applicationWillTerminate(_ note: Notification) { if !windows.isEmpty { save() }; Remote.disconnectAll() }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     private func tabs(_ w: NSWindow?) -> TabsController? { w?.contentViewController as? TabsController }
@@ -89,6 +89,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc func newTab(_ sender: Any?) { if let t = front { t.newTab(sender) } else { newWindow(sender) } }
     /// Closes the tab, or a window without tabs such as About.
     @objc func closeTab(_ sender: Any?) { if let t = tabs(NSApp.keyWindow) { t.closeTab(sender) } else { NSApp.keyWindow?.performClose(sender) } }
+    @objc func showKeys(_ sender: Any?) { FKeySettings.shared.show() }
     @objc func showAbout(_ sender: Any?) { About.show() }
 
     @objc func checkForUpdates(_ sender: Any?) { Updater.shared.check() }
@@ -121,7 +122,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !windows.isEmpty { save() }
     }
     public func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
-        guard mayStop(explorers) else { return .terminateCancel }
+        guard mayStop(explorers), FileWindow.mayQuit() else { return .terminateCancel }
+        Checkout.shared.look(now: true) // saved a moment ago, and not on the server yet
         guard Transfers.shared.isActive else { return .terminateNow }
         // Copies belong to no window, so only quitting stops them.
         let a = NSAlert()
@@ -148,6 +150,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             ("About Simple Explorer", #selector(showAbout(_:)), "", []), nil,
             ("Check for Updates…", #selector(checkForUpdates(_:)), "", []), ("Check for Updates Automatically", #selector(toggleAutoUpdate(_:)), "", []), nil,
             ("Open from Any App with ⌃⌘E", #selector(toggleHotKey(_:)), "", []), ("Start at Login", #selector(toggleLogin(_:)), "", []), nil,
+            ("Function Keys…", #selector(showKeys(_:)), "", []), nil,
             ("Hide Simple Explorer", #selector(NSApplication.hide(_:)), "h", .command),
             ("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), nil,
             ("Warn Before Quitting (⌘Q)", #selector(toggleQuitWarning(_:)), "", []), ("Quit Simple Explorer", #selector(quit(_:)), "q", .command),
@@ -155,7 +158,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("File", [
             ("New Window", #selector(newWindow(_:)), "n", .command), ("New Tab", #selector(newTab(_:)), "t", .command), ("New Folder", #selector(VC.newFolder(_:)), "n", [.command, .shift]),
             ("New Text Document", #selector(VC.newTextFile(_:)), "", []), nil,
-            ("Open", #selector(VC.openSelection(_:)), down, .command), ("Quick Look", #selector(VC.quickLook(_:)), "y", .command), ("Rename", #selector(VC.renameItem(_:)), "", []),
+            ("Open", #selector(VC.openSelection(_:)), down, .command), ("Quick Look", #selector(VC.quickLook(_:)), "y", .command), ("View", #selector(VC.viewFile(_:)), "", []), ("Edit", #selector(VC.editFile(_:)), "", []), ("Rename", #selector(VC.renameItem(_:)), "", []),
             ("Delete", #selector(VC.deleteItems(_:)), "\u{8}", .command), ("Properties", #selector(VC.properties(_:)), "i", .command), nil,
             ("Eject Disk", #selector(VC.ejectDisk(_:)), "e", .command), nil,
             ("Close Tab", #selector(closeTab(_:)), "w", .command), ("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
@@ -169,8 +172,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         add("View", [
             ("Details", #selector(VC.details(_:)), "1", .command), ("Medium Icons", #selector(VC.mediumIcons(_:)), "2", .command), ("Large Icons", #selector(VC.largeIcons(_:)), "3", .command), nil,
             ("Ribbon", #selector(VC.toggleRibbon(_:)), String(UnicodeScalar(NSF1FunctionKey)!), .control), ("Navigation Pane", #selector(VC.toggleTree(_:)), "", []), ("Preview Pane", #selector(VC.togglePreview(_:)), "p", [.command, .option]),
-            ("Two Folders Side by Side", #selector(VC.togglePair(_:)), "d", [.command, .shift]), ("Other Side", #selector(VC.otherSide(_:)), String(UnicodeScalar(NSF6FunctionKey)!), []), nil,
-            ("Folder Sizes", #selector(VC.folderSizes(_:)), "", []), nil,
+            ("Two Folders Side by Side", #selector(VC.togglePair(_:)), "d", [.command, .shift]), ("Other Side", #selector(VC.otherSide(_:)), "", []), ("Compare Both Sides", #selector(VC.compareSides(_:)), "", []), nil,
+            ("Folder Sizes", #selector(VC.folderSizes(_:)), "", []), ("Function Key Bar", #selector(VC.toggleKeyBar(_:)), "", []), nil,
             ("Show Hidden Items", #selector(VC.toggleHidden(_:)), ".", [.command, .shift]), ("Refresh", #selector(VC.refresh(_:)), "r", .command)])
         add("Go", [
             ("Back", #selector(VC.goBack(_:)), "[", .command), ("Forward", #selector(VC.goForward(_:)), "]", .command),

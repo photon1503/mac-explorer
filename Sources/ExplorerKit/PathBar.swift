@@ -98,7 +98,7 @@ final class PathBar: NSView, NSTextFieldDelegate {
     @objc private func open(_ sender: CrumbButton) { onOpen(sender.url) }
 
     func edit(text: String? = nil) {
-        field.stringValue = text ?? (Files.isComputer(url) ? url.lastPathComponent : url.path)
+        field.stringValue = text ?? (Files.isComputer(url) ? url.lastPathComponent : Remote.text(url))
         field.isHidden = false; stack.isHidden = true; needsDisplay = true
         window?.makeFirstResponder(field)
         field.currentEditor()?.selectAll(nil)

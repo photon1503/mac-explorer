@@ -52,8 +52,9 @@ struct Place {
         for name in clouds((try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? []) {
             out.append(Place(title: name.title, url: Files.child(store, name.folder), symbol: "cloud.fill", inComputer: false))
         }
-        return out
+        return out + Remote.servers.map(server)
     }
+    static func server(_ s: Server) -> Place { Place(title: s.key, url: Remote.url(s), symbol: "server.rack", color: Theme.blue, inComputer: false, isShare: true, canEject: true) }
 
     /// "GoogleDrive-name@example.com" is shown as "Google Drive"; the account only where there are several.
     static func clouds(_ folders: [String]) -> [(folder: String, title: String)] {
@@ -68,6 +69,7 @@ struct Place {
     /// The place that a folder belongs to: the deepest one above it.
     static func root(of url: URL, in places: [Place]) -> Place {
         if Files.isComputer(url) { return computer }
+        if let s = Remote.split(url)?.server { return server(s) }
         return places.filter { contains($0.url, url) }.max { $0.url.path.count < $1.url.path.count }
             ?? Place(title: "/", url: URL(fileURLWithPath: "/"), symbol: "internaldrive.fill", color: Theme.dim, isDisk: true)
     }
@@ -129,6 +131,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         scroll.drawsBackground = true; scroll.backgroundColor = Theme.window; scroll.borderType = .noBorder
         reloadPlaces()
         NotificationCenter.default.addObserver(self, selector: #selector(networkChanged), name: Network.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(serversChanged), name: Remote.changed, object: nil)
         quietly { outline.expandItem(computer) }
     }
     deinit { NotificationCenter.default.removeObserver(self) }
@@ -152,6 +155,8 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         quietly { outline.reloadData() }
         if let shown = shown { reveal(shown, scroll: false) }
     }
+
+    @objc private func serversChanged() { reloadPlaces() }
 
     /// The places, below This Mac and beside it.
     var tops: [TreeNode] { (computer.children ?? []) + roots.filter(\.isFolder) }
@@ -185,7 +190,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     // MARK: Reading folders, always in the background: a share can take its time
     private func read(_ urls: [URL], _ done: @escaping ([String: [FileItem]]) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = Dictionary(urls.map { ($0.path, (try? Files.list($0)) ?? []) }, uniquingKeysWith: { a, _ in a })
+            let found = Dictionary(urls.compactMap { u in Remote.isRemote(u) && !Remote.isOpen(u) ? nil : (try? Files.list(u)).map { (u.path, $0) } }, uniquingKeysWith: { a, _ in a })
             DispatchQueue.main.async { done(found) }
         }
     }
@@ -274,9 +279,9 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         guard let n = item as? TreeNode else { return nil }
         let id = NSUserInterfaceItemIdentifier("node")
         let cell = v.makeView(withIdentifier: id, owner: nil) as? NameCell ?? NameCell(id: id)
-        cell.textField?.stringValue = n.title; cell.imageView?.image = n.icon; cell.canEject = n.canEject
+        cell.textField?.stringValue = n.title; cell.imageView?.image = n.icon; cell.canEject = n.canEject; cell.eject.toolTip = Remote.isRemote(n.url) ? "Disconnect" : "Eject"
         cell.eject.target = self; cell.eject.action = #selector(ejectClicked(_:))
-        if case .saved(let url) = n.kind { cell.toolTip = url.absoluteString } else { cell.toolTip = n.isFolder ? n.url.path : nil }
+        if case .saved(let url) = n.kind { cell.toolTip = url.absoluteString } else { cell.toolTip = n.isFolder ? Remote.text(n.url) : nil }
         return cell
     }
     func outlineViewSelectionDidChange(_ note: Notification) {

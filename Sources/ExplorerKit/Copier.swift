@@ -22,8 +22,10 @@ final class TransferJob {
     func check() throws { if isCancelled { throw Cancelled() } }
     func setTotal(_ n: Int64) { locked { now.total = n } }
     func begin(_ index: Int, _ name: String) { locked { now.index = index; now.name = name } }
-    fileprivate func file(_ name: String) { locked { now.name = name } }
-    fileprivate func partly(_ bytes: Int64) { locked { now.done = finished + bytes }; onProgress() }
+    func file(_ name: String) { locked { now.name = name } }
+    func partly(_ bytes: Int64) { locked { now.done = finished + bytes }; onProgress() }
+    /// For several files at once.
+    func advance(_ bytes: Int64) { locked { finished += bytes; now.done = finished }; onProgress() }
     func finish(_ bytes: Int64) { locked { finished += bytes; now.done = finished }; onProgress() }
 }
 
@@ -35,6 +37,7 @@ enum Copier {
 
     /// The target must not exist. What was begun is removed again when this fails or is cancelled.
     static func copy(_ src: URL, to dst: URL, job: TransferJob) throws {
+        if Remote.isRemote(src) || Remote.isRemote(dst) { try Remote.copy(src, to: dst, job: job); return }
         if Operations.exists(dst) { throw failure(EEXIST, dst.path) }
         do { try item(src.path, dst.path, job) } catch {
             if (error as NSError).code != Int(EEXIST) { discard(dst) }
@@ -105,6 +108,13 @@ enum Copier {
     /// Moves at once on the same disk, else copies and then removes the original.
     static func move(_ src: URL, to dst: URL, job: TransferJob) throws {
         try job.check()
+        if Remote.isRemote(src) || Remote.isRemote(dst) {
+            // Between two disks of a server a move is a copy, too.
+            if Remote.sameServer(src, dst) { do { try Remote.move(src, to: dst); return } catch let e as SFTP.Refused where e.code == 4 {} }
+            try copy(src, to: dst, job: job); try job.check()
+            do { try Operations.remove(src) } catch { throw OperationError("“\(src.lastPathComponent)” was copied, but the original could not be removed completely. \(error.localizedDescription)") }
+            return
+        }
         if renamex_np(src.path, dst.path, UInt32(RENAME_EXCL)) == 0 { return }
         guard errno == EXDEV else { try FileManager.default.moveItem(at: src, to: dst); return }
         try copy(src, to: dst, job: job)
@@ -123,6 +133,11 @@ enum Sizes {
         /// Something inside could not be read.
         var partial = false
         static func + (a: Sum, b: Sum) -> Sum { Sum(bytes: a.bytes + b.bytes, disk: a.disk + b.disk, files: a.files + b.files, folders: a.folders + b.folders, partial: a.partial || b.partial) }
+    }
+
+    /// Of a file or folder, on this Mac or a server.
+    static func total(_ url: URL, stop: () -> Bool = { false }) -> Sum {
+        Remote.isRemote(url) ? Remote.sizes(url, stop: stop) : of(Files.real(url).path, skip: FolderSizes.skipped(url), stop: stop)
     }
 
     /// `child` hears the sum of each item directly inside. Folders in `skip` are left out.

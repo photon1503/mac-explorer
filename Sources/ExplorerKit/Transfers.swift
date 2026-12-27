@@ -26,7 +26,7 @@ final class Transfers: NSObject {
         // Counted beside the copying, which does not wait for it.
         if !files.isEmpty { DispatchQueue.global(qos: .utility).async {
             var total: Int64 = 0
-            for f in files { total += Sizes.of(f.path, stop: { job.isCancelled }).bytes }
+            for f in files { total += (Remote.isRemote(f) ? Sizes.total(f, stop: { job.isCancelled }) : Sizes.of(f.path, stop: { job.isCancelled })).bytes }
             job.setTotal(total)
         } }
         DispatchQueue.global(qos: .userInitiated).async {

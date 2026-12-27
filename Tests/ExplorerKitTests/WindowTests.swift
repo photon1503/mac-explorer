@@ -27,7 +27,7 @@ final class FakeDrag: NSObject, NSDraggingInfo {
     func resetSpringLoading() {}
 }
 
-final class WindowTests: TempCase {
+class WindowCase: TempCase {
     var vc: ExplorerViewController!, window: NSWindow!
     var answers: [Int] = [], asked: [String] = []
 
@@ -60,7 +60,9 @@ final class WindowTests: TempCase {
         v.effectiveAppearance.performAsCurrentDrawingAppearance { v.cacheDisplay(in: v.bounds, to: rep) }
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out).appendingPathComponent(name + ".png"))
     }
+}
 
+final class WindowTests: WindowCase {
     func testLook() {
         XCTAssertEqual(vc.items.map(\.name), ["Letters", "Taxes", "notes.txt", "photo.jpg", "report 2.docx", "report 10.docx"])
         select("photo.jpg"); window.makeFirstResponder(vc.table); settle()
@@ -438,6 +440,52 @@ final class WindowTests: TempCase {
         f.goUp(nil); wait { !f.isCounting }; XCTAssertEqual(f.table.selectedRow, 0); f.window.close(); wait { FolderSizes.all.isEmpty }
         // The start disk is counted once, without other disks.
         XCTAssertTrue(FolderSizes.skipped(URL(fileURLWithPath: "/")).contains("/System/Volumes")); XCTAssertTrue(FolderSizes.skipped(at("Documents")).isEmpty)
+    }
+    func testMapAndLargestFiles() throws {
+        for (n, s) in [("Pictures/one.jpg", 900_000), ("Pictures/two.png", 500_000), ("Movies/film.mov", 2_500_000), ("Movies/clip.mp4", 700_000), ("Music/song.mp3", 800_000), ("old.zip", 1_500_000), ("Work/report.pdf", 600_000), ("Work/tool.dylib", 400_000), ("disk.img2", 300_000)] { put("space/" + n, String(repeating: "z", count: s)) }
+        let f = FolderSizes.show(at("space")) { _ in }; wait { !f.isCounting }; XCTAssertEqual(f.map.tiles.filter { $0.depth == 0 }.count, 6); XCTAssertEqual(f.map.tiles.first { $0.file == "film.mov" }?.kind, .films)
+        let old = window; window = f.window
+        for (look, n) in [(NSAppearance.Name.aqua, "map-light"), (.darkAqua, "map-dark")] { window.appearance = NSAppearance(named: look); settle(0.3); picture(n) }
+        f.mode.selectedSegment = 1; f.modeChanged(nil); XCTAssertEqual(f.rows.map(\.name).prefix(2), ["film.mov", "old.zip"]); settle(0.2); picture("largest-files"); window = old
+        let area = try XCTUnwrap(f.map.tiles.firstIndex { $0.file == "film.mov" }), r = f.map.tiles[area].rect; XCTAssertEqual(f.map.tile(at: NSPoint(x: r.midX, y: r.midY)), area)
+        f.map.onPick(f.map.tiles[area]); XCTAssertEqual(f.table.selectedRow, 0)
+        // Going in and back reads nothing again.
+        f.mode.selectedSegment = 0; f.modeChanged(nil); f.map.onPick(f.map.tiles[area]); XCTAssertEqual(f.rows[f.table.selectedRow].name, "Movies"); f.openRow(nil); XCTAssertFalse(f.isCounting); XCTAssertEqual(f.rows.map(\.name), ["film.mov", "clip.mp4"])
+        f.ask = { _, _, _ in true }; f.table.selectRowIndexes([1], byExtendingSelection: false); f.deleteRow(nil); wait { f.rows.count == 1 }; XCTAssertFalse(Operations.exists(at("space/Movies/clip.mp4"))); f.goUp(nil); XCTAssertFalse(f.isCounting); XCTAssertEqual(f.total.files, 8); f.window.close()
+    }
+    func testViewerAndEditor() throws {
+        var said: [String] = [], reply = [Int](); let ask = FileWindow.ask; FileWindow.ask = { t, _, _ in said.append(t); return reply.isEmpty ? 0 : reply.removeFirst() }; defer { FileWindow.ask = ask }
+        put("Documents/notes.txt", (1...60).map { "Line \($0): some words, and a number \($0 * 7)" }.joined(separator: "\n")); let old = window!
+        select("notes.txt"); vc.viewFile(nil); let w = try XCTUnwrap(FileWindow.all.first); XCTAssertEqual(w.mode, .text); XCTAssertFalse(w.text.isEditable); window = w.window; window.appearance = NSAppearance(named: .aqua); settle(0.3); picture("viewer")
+        w.show(.bytes); settle(0.2); picture("hex"); XCTAssertTrue(w.pages.page()[0].text.contains("4c 69 6e 65"), w.pages.page()[0].text); w.show(.text)
+        w.startEditing(nil); XCTAssertTrue(w.text.isEditable); w.text.insertText("Hello\n", replacementRange: NSRange(location: 0, length: 0)); settle(0.4); XCTAssertTrue(w.status.stringValue.hasPrefix("Line 2 of 61"), w.status.stringValue); picture("editor"); window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("editor-dark"); window = old
+        reply = [1]; w.window.performClose(nil); XCTAssertEqual(FileWindow.all.count, 1, "stayed"); w.saveFile(nil); XCTAssertTrue(read("Documents/notes.txt")?.hasPrefix("Hello\nLine 1") == true); XCTAssertFalse(w.isChanged)
+        // Another app was faster.
+        settle(1.1); put("Documents/notes.txt", "other"); w.text.insertText("x", replacementRange: NSRange(location: 0, length: 0)); reply = [0]; XCTAssertFalse(w.store()); XCTAssertEqual(read("Documents/notes.txt"), "other")
+        reply = [2]; w.window.performClose(nil); wait { FileWindow.all.isEmpty }; XCTAssertEqual(read("Documents/notes.txt"), "other")
+        // Bytes are not edited, and pictures are shown.
+        try Data([1, 0, 255] + (0..<5000).map { UInt8(truncatingIfNeeded: $0) }).write(to: at("Documents/data.bin")); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "data.bin" } }; said = []; reply = [0]; select("data.bin"); vc.editFile(nil); XCTAssertEqual(said.count, 1); XCTAssertEqual(FileWindow.all.first?.mode, .bytes); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
+        select("photo.jpg"); vc.viewFile(nil); XCTAssertEqual(FileWindow.all.first?.mode, .preview); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
+        // A large one opens at once.
+        let log = String(repeating: "2026-01-01 12:00:00 something happened on the server\n", count: 400_000); try log.write(to: at("Documents/server.log"), atomically: true, encoding: .utf8); vc.refresh(nil); wait { self.vc.items.contains { $0.name == "server.log" } }
+        select("server.log"); let t = Date(); vc.viewFile(nil); let l = try XCTUnwrap(FileWindow.all.first); print("REAL 21 MB log opened in", Date().timeIntervalSince(t)); XCTAssertFalse(l.pages.isHidden); l.pages.go(to: Int.max / 2); XCTAssertGreaterThan(l.pages.top, 20_000_000); window = l.window; settle(0.2); picture("large-log"); window = old; l.window.close(); wait { FileWindow.all.isEmpty }
+    }
+    func testFunctionKeys() throws {
+        let d = UserDefaults(suiteName: "explorer-keys")!; d.removePersistentDomain(forName: "explorer-keys"); FKeys.defaults = d; defer { FKeys.defaults = .standard }
+        func press(_ code: UInt16) { _ = vc.key(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!) }
+        press(98); wait("F7") { self.vc.renaming != nil }; window.makeFirstResponder(vc.table); settle(0.3)
+        FKeySettings.shared.show(); let w = try XCTUnwrap(FKeySettings.shared.window), old = window!; XCTAssertEqual(FKeySettings.shared.choices[2].titleOfSelectedItem, "View"); window = w; settle(0.2); picture("function-keys"); window = old
+        let p = FKeySettings.shared.choices[4]; p.selectItem(withTitle: "Copy to other side"); FKeySettings.shared.choose(p); XCTAssertEqual(FKeys.actions[4], .copyOver); w.close()
+        FKeys.showsBar = true; vc.togglePair(nil); vc.second?.open(at("Downloads")); wait { self.vc.second?.items.count == 1 }; vc.focusList(); select("report 2.docx"); settle(0.3); picture("key-bar"); press(96); wait("F5 copies") { self.vc.second?.items.count == 2 }
+        FKeys.actions = FKeys.commander; answers = [0]; select("report 10.docx"); press(97); wait("F6 moves") { self.vc.second?.items.count == 3 && self.vc.items.contains { $0.name == "report 10.docx" } == false }
+        let menu = AppDelegate.menu(); FKeys.apply(to: menu); let all = menu.items.flatMap { $0.submenu?.items ?? [] }; XCTAssertEqual(all.first { $0.title == "Edit" }?.keyEquivalent, FKeys.character(3)); XCTAssertEqual(all.first { $0.title == "Other Side" }?.keyEquivalent, ""); XCTAssertEqual(all.first { $0.title == "Refresh" }?.keyEquivalent, "r"); XCTAssertEqual(all.first { $0.title == "Ribbon" }?.keyEquivalentModifierMask, .control)
+        FKeys.showsBar = false
+    }
+    func testCompareSides() {
+        put("Downloads/notes.txt", "different"); put("Downloads/report 2.docx"); vc.togglePair(nil); vc.second?.open(at("Downloads")); wait { self.vc.second?.items.count == 3 }; vc.focusList(); vc.refresh(nil); settle(0.5)
+        vc.compareSides(nil); XCTAssertTrue(vc.selection.map(\.name).contains("photo.jpg")); XCTAssertFalse(vc.selection.map(\.name).contains("report 2.docx")); XCTAssertTrue(vc.second!.selection.map(\.name).contains("a.txt")); XCTAssertEqual(asked, [])
+        func f(_ n: String, _ s: Int64, _ t: Double) -> FileItem { FileItem(url: at(n), name: n, isFolder: false, isPackage: false, isLink: false, isHidden: false, size: s, modified: Date(timeIntervalSince1970: t), type: "") }
+        XCTAssertEqual(ExplorerViewController.different([f("a", 1, 100), f("b", 1, 100), f("c", 1, 100), f("d", 1, 100)], from: [f("a", 1, 101), f("b", 2, 100), f("c", 5, 50), f("d", 5, 500)]), [1, 2])
     }
     func testManyFiles() {
         for i in 0..<3000 { put("many/f\(i).txt", "") }

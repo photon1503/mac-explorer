@@ -20,8 +20,18 @@ enum Operations {
 
     /// True for anything at this path, broken links included.
     static func exists(_ url: URL) -> Bool {
+        if Remote.isRemote(url) { return (try? Remote.attributes(url)) != nil }
         var info = stat()
         return lstat(url.path, &info) == 0
+    }
+
+    /// As `exists`, but a lost connection is an error and not a no.
+    private static func there(_ url: URL) throws -> Bool { Remote.isRemote(url) ? try Remote.attributes(url) != nil : exists(url) }
+
+    static func remove(_ url: URL) throws { if Remote.isRemote(url) { try Remote.remove(url) } else { try FileManager.default.removeItem(at: url) } }
+    /// Within one disk or server.
+    private static func moveItem(_ a: URL, _ b: URL) throws {
+        if Remote.isRemote(a) || Remote.isRemote(b) { try Remote.move(a, to: b) } else { try FileManager.default.moveItem(at: a, to: b) }
     }
 
     private static func info(_ url: URL, followLink: Bool = false) -> stat? {
@@ -30,14 +40,16 @@ enum Operations {
     }
 
     static func same(_ a: URL, _ b: URL, followLinks: Bool = false) -> Bool {
+        if Remote.isRemote(a) || Remote.isRemote(b) { return Remote.same(a, b) }
         guard let x = info(a, followLink: followLinks), let y = info(b, followLink: followLinks) else { return false }
         return x.st_dev == y.st_dev && x.st_ino == y.st_ino
     }
 
-    static func isRealFolder(_ url: URL) -> Bool { info(url).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false }
+    static func isRealFolder(_ url: URL) -> Bool { Remote.isRemote(url) ? (try? Remote.attributes(url))?.isFolder ?? false : info(url).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false }
 
     /// Whether `url` is `folder` or lies somewhere below it, with links resolved.
     static func isInside(_ url: URL, _ folder: URL) -> Bool {
+        if Remote.isRemote(url) || Remote.isRemote(folder) { return Remote.isInside(url, folder) }
         guard isRealFolder(folder) else { return false }
         var at = Files.real(url)
         while true {
@@ -57,7 +69,10 @@ enum Operations {
         return name
     }
 
-    static func trash(_ url: URL) throws { try FileManager.default.trashItem(at: url, resultingItemURL: nil) }
+    static func trash(_ url: URL) throws {
+        if Remote.isRemote(url) { throw NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError) }
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
 
     /// Network shares often have no Trash.
     static func hasNoTrash(_ error: Error) -> Bool {
@@ -74,11 +89,13 @@ enum Operations {
             for (i, src) in sources.enumerated() {
                 var name = src.lastPathComponent, old: URL?
                 try job.check(); job.begin(i + 1, name)
-                guard exists(src) else { throw OperationError("“\(name)” does not exist any more.") }
+                guard try there(src) else { throw OperationError("“\(name)” does not exist any more.") }
+                // Linux keeps "ä" as one letter, the Mac may have it as two.
+                if Remote.isRemote(dest) { name = name.precomposedStringWithCanonicalMapping }
                 let folder = isRealFolder(src)
                 if isInside(dest, src) { throw OperationError("“\(name)” cannot be put inside itself.") }
                 let target = Files.child(dest, name)
-                if exists(target) {
+                if try there(target) {
                     if same(src, target), same(Files.parent(src), dest, followLinks: true) {
                         if move { continue }
                         name = freeName(name, in: dest, isFolder: folder, copy: true)
@@ -114,23 +131,24 @@ enum Operations {
             if move { try Copier.move(src, to: final, job: job) } else { try Copier.copy(src, to: final, job: job) }
             return
         }
-        let dir = Files.parent(final), quick = move && info(src)?.st_dev == info(dir, followLink: true)?.st_dev
+        let dir = Files.parent(final), far = Remote.isRemote(src) || Remote.isRemote(final)
+        let quick = move && (far ? Remote.sameServer(src, final) : info(src)?.st_dev == info(dir, followLink: true)?.st_dev)
         let ready = quick ? src : Files.child(dir, freeName("\(final.lastPathComponent) (copying)", in: dir, isFolder: true))
         if !quick { try Copier.copy(src, to: ready, job: job) }
         var aside: URL?
         do {
             do { try trash(old) } catch where hasNoTrash(error) {
                 let away = Files.child(dir, freeName("\(final.lastPathComponent) (replaced)", in: dir, isFolder: true))
-                try FileManager.default.moveItem(at: old, to: away); aside = away
+                try moveItem(old, away); aside = away
             }
-            try FileManager.default.moveItem(at: ready, to: final)
+            try moveItem(ready, final)
         } catch {
-            if let a = aside, !exists(final) { try? FileManager.default.moveItem(at: a, to: final) }
-            if !quick { try? FileManager.default.removeItem(at: ready) } // only the copy made above
+            if let a = aside, !exists(final) { try? moveItem(a, final) }
+            if !quick { try? remove(ready) } // only the copy made above
             throw error
         }
-        if let a = aside { try FileManager.default.removeItem(at: a) }
-        if move, !quick { try FileManager.default.removeItem(at: src) }
+        if let a = aside { try remove(a) }
+        if move, !quick { try remove(src) }
     }
 
     /// Links to the files, as "Paste shortcut" makes them.
@@ -216,19 +234,19 @@ enum Operations {
             guard a.path.caseInsensitiveCompare(b.path) == .orderedSame else { throw OperationError("“\(b.lastPathComponent)” already exists.") }
             if Darwin.rename(a.path, b.path) != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         } else {
-            try FileManager.default.moveItem(at: a, to: b)
+            try moveItem(a, b)
         }
     }
 
     static func newFolder(in dir: URL) throws -> URL {
         let url = Files.child(dir, freeName("New folder", in: dir, isFolder: true))
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        if Remote.isRemote(url) { try Remote.makeFolder(url) } else { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false) }
         return url
     }
 
     static func newTextFile(in dir: URL) throws -> URL {
         let url = Files.child(dir, freeName("New Text Document.txt", in: dir, isFolder: false))
-        try Data().write(to: url, options: .withoutOverwriting)
+        if Remote.isRemote(url) { try Remote.makeFile(url) } else { try Data().write(to: url, options: .withoutOverwriting) }
         return url
     }
 }

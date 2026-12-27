@@ -71,10 +71,10 @@ final class IconItem: NSCollectionViewItem {
         textField?.stringValue = item.name; textField?.isEditable = false; view.toolTip = item.name
         imageView?.alphaValue = dimmed ? 0.4 : item.isHidden ? 0.6 : 1
         if item.isFolder { imageView?.image = picture ?? Theme.folder(side); return }
-        let icon = NSWorkspace.shared.icon(forFile: item.url.path); icon.size = NSSize(width: side, height: side)
+        let icon = Kinds.icon(item.url).copy() as! NSImage; icon.size = NSSize(width: side, height: side)
         imageView?.image = icon
         // Pictures, films and PDFs show themselves; a page of text would be blank at this size.
-        guard let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
+        guard !Remote.isRemote(item.url), let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
         let r = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side), scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
         request = r
         QLThumbnailGenerator.shared.generateBestRepresentation(for: r) { [weak self] rep, _ in
@@ -95,7 +95,7 @@ extension ExplorerViewController: NSCollectionViewDataSource, NSCollectionViewDe
     public func collectionView(_ v: NSCollectionView, didDeselectItemsAt paths: Set<IndexPath>) { iconsPicked() }
 
     public func collectionView(_ v: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { renaming == nil && !isComputer }
-    public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { items[path.item].url as NSURL }
+    public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { isRemote ? RemotePromise.make(items[path.item]) : items[path.item].url as NSURL }
     public func collectionView(_ v: NSCollectionView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, dragOperation op: NSDragOperation) {
         if op == .delete { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
     }

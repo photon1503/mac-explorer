@@ -14,7 +14,7 @@ jobs:
       - name: Test
         run: |
           mkdir -p "$PWD/pictures"
-          PICTURES="$PWD/pictures" swift test
+          PICTURES="$PWD/pictures" SCAN=/Applications swift test
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -52,9 +52,12 @@ jobs:
           mkdir -p /tmp/m; mount_smbfs -N "//smbtest:$pw@localhost/Exchange" /tmp/m && ls /tmp/m
           echo "EJECTING share with diskutil"; time diskutil unmount /tmp/m
           hdiutil create -quiet -size 10m -fs HFS+ -volname Timing -attach /tmp/t.dmg; echo "EJECTING image with diskutil"; time diskutil eject /Volumes/Timing
+          sudo launchctl enable system/com.openssh.sshd; sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist || true
+          sudo dseditgroup -o edit -a smbtest -t user com.apple.access_ssh || true; nc -z localhost 22 && echo "REAL ssh answers"
+          echo "SSH_TEST=ssh://smbtest:$pw@localhost" >> "$GITHUB_ENV"
           echo "SMB_TEST=smb://smbtest:$pw@localhost/Exchange" >> "$GITHUB_ENV"
       - name: Connect, copy, delete, eject
-        run: mkdir -p pictures && PICTURES="$PWD/pictures" swift test --filter testRealServer
+        run: mkdir -p pictures && PICTURES="$PWD/pictures" swift test --filter "testRealServer|testPasswordOfARealAccount"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

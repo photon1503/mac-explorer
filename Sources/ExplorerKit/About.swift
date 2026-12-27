@@ -2,16 +2,19 @@ import AppKit
 
 /// Name, version, copyright, license and keyboard shortcuts.
 enum About {
-    static let keys: [[(String, String)]] = [
-        [("Return", "Open"), ("Space", "Quick Look"), ("F2", "Rename one or several"), ("⌘X  ⌘C  ⌘V", "Cut, copy, paste"), ("⌘Z", "Undo a move or rename"), ("⌘⌫  or  ⌦", "Delete"),
+    static var keys: [[(String, String)]] { [
+        [("Return", "Open"), ("Space", "Quick Look"), ("⌘X  ⌘C  ⌘V", "Cut, copy, paste"), ("⌘Z", "Undo a move or rename"), ("⌘⌫  or  ⌦", "Delete"),
          ("⇧⌘N", "New folder"), ("⌘I", "Properties"), ("⌘F", "Search"), ("⌘L", "Type a path"), ("⇧⌘.", "Show hidden items"), ("⌘E", "Eject the open disk"), ("Hold ⌘Q", "Quit")],
         [("⌃⌘E", "Open from any app"), ("⌘T", "New tab"), ("⌘W", "Close tab"), ("⌃⇥  ⌃⇧⇥", "Next, previous tab"), ("⌘N", "New window"), ("⌫  or  ⌘↑", "Up one folder"), ("⌘[  ⌘]", "Back, forward"),
-         ("⇧⌘C", "This Mac"), ("⌘K", "Connect to a server"), ("⌘1  ⌘2  ⌘3", "Details, medium, large icons"), ("⌥⌘P", "Preview pane"), ("⇧⌘D", "Two folders side by side"), ("F6", "Go to the other side"), ("⌃F1", "Show or hide the ribbon"), ("⇧⌘W", "Close window")],
-    ]
+         ("⇧⌘C", "This Mac"), ("⌘K", "Connect to a server"), ("⌘1  ⌘2  ⌘3", "Details, medium, large icons"), ("⌥⌘P", "Preview pane"), ("⇧⌘D", "Two folders side by side"), ("⌃F1", "Show or hide the ribbon"), ("⇧⌘W", "Close window")],
+        FKeys.actions.enumerated().filter { $0.element != .none }.map { ("F\($0.offset + 1)", $0.element.title) },
+    ] }
     private(set) static var window: NSWindow?
 
     static func show() {
-        let w = window ?? make(); window = w
+        // Made anew each time: the function keys may have changed.
+        if window?.isVisible != true { window = make() }
+        let w = window!
         if !w.isVisible { w.center() }
         w.makeKeyAndOrderFront(nil)
     }

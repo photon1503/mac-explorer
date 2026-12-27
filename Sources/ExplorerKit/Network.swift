@@ -12,7 +12,12 @@ enum Network {
         else if let end = text.range(of: "://") {
             scheme = text[..<end.lowerBound].lowercased(); text = String(text[end.upperBound...])
             if scheme == "cifs" { scheme = "smb" }
-            guard ["smb", "afp", "nfs", "ftp", "http", "https"].contains(scheme) else { return nil }
+            if ["ssh", "scp"].contains(scheme) { scheme = "sftp" }
+            guard ["smb", "afp", "nfs", "ftp", "http", "https", "sftp", "ssh", "scp"].contains(scheme) else { return nil }
+        } else if bare || text.contains(":"), let m = text.range(of: #"^[^@/\s:]+@[^/\s:]+(:\d+(?=/|$)|:(?=[/~])|(?=/|$))"#, options: .regularExpression) {
+            // me@server:/folder, as ssh and scp write it.
+            var host = String(text[m]); if host.hasSuffix(":") { host.removeLast() }
+            scheme = "sftp"; var rest = String(text[m.upperBound...]); if rest.hasPrefix("~") { rest = "" }; text = host + rest
         } else if !bare { return nil }
         guard !text.isEmpty, !text.hasPrefix("/") else { return nil }
         let allowed = CharacterSet.urlPathAllowed.union(.init(charactersIn: "%@:[]"))
@@ -92,7 +97,7 @@ final class ServerFinder: NSObject, NetServiceBrowserDelegate, NetServiceDelegat
     func start() {
         guard browsers.isEmpty else { return }
         isLooking = true
-        for type in ["_smb._tcp.", "_afpovertcp._tcp."] {
+        for type in ["_smb._tcp.", "_afpovertcp._tcp.", "_sftp-ssh._tcp."] {
             let b = NetServiceBrowser(); b.delegate = self; browsers.append(b)
             b.searchForServices(ofType: type, inDomain: "local.")
         }
@@ -100,10 +105,10 @@ final class ServerFinder: NSObject, NetServiceBrowserDelegate, NetServiceDelegat
     }
     private func tell() { NotificationCenter.default.post(name: Network.changed, object: nil) }
 
-    /// One entry for each computer; SMB wins over the older AFP.
+    /// One entry for each computer; SMB wins over the older AFP, and both over SSH.
     var servers: [NetService] {
         var best: [String: NetService] = [:]
-        for s in services where best[s.name] == nil || s.type.hasPrefix("_smb") { best[s.name] = s }
+        for s in services where best[s.name] == nil || s.type.hasPrefix("_smb") || best[s.name]!.type.hasPrefix("_sftp") { best[s.name] = s }
         return best.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func netServiceBrowser(_ b: NetServiceBrowser, didFind s: NetService, moreComing: Bool) { services.append(s); if !moreComing { tell() } }
@@ -123,8 +128,8 @@ final class ServerFinder: NSObject, NetServiceBrowserDelegate, NetServiceDelegat
     }
     func netServiceDidResolveAddress(_ s: NetService) {
         guard let host = s.hostName else { return }
-        let smb = s.type.hasPrefix("_smb"), port = s.port == (smb ? 445 : 548) ? "" : ":\(s.port)"
-        finish(s, URL(string: "\(smb ? "smb" : "afp")://\(host.hasSuffix(".") ? String(host.dropLast()) : host)\(port)"))
+        let (scheme, usual) = s.type.hasPrefix("_smb") ? ("smb", 445) : s.type.hasPrefix("_sftp") ? ("sftp", 22) : ("afp", 548), port = s.port == usual ? "" : ":\(s.port)"
+        finish(s, URL(string: "\(scheme)://\(host.hasSuffix(".") ? String(host.dropLast()) : host)\(port)"))
     }
     func netService(_ s: NetService, didNotResolve errorDict: [String: NSNumber]) { finish(s, nil) }
 }
@@ -132,9 +137,9 @@ final class ServerFinder: NSObject, NetServiceBrowserDelegate, NetServiceDelegat
 /// What the window does with servers and disks.
 extension ExplorerViewController {
     @objc func connectToServer(_ sender: Any?) {
-        guard let text = askAddress(Network.saved(defaults).map(\.absoluteString)), !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard let text = askAddress(Network.saved(defaults).map(\.absoluteString) + SSHConfig.hosts().map { "sftp://" + $0 }), !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         guard let url = Network.address(text, bare: true) else {
-            _ = ask("“\(text)” is not a server address.", "Type it like smb://server/share or \\\\server\\share.", ["OK"], false); return
+            _ = ask("“\(text)” is not a server address.", "Type it like smb://server/share, \\\\server\\share or sftp://name@server.", ["OK"], false); return
         }
         connect(url)
     }
@@ -147,6 +152,7 @@ extension ExplorerViewController {
         }
     }
     func connect(_ url: URL, title: String? = nil) {
+        if let s = Server(url) { connect(s, url); return }
         let title = title ?? Network.title(url), mount = self.mount
         guard connecting.insert(url).inserted else { return }
         note = "Connecting to \(title)…"
@@ -168,8 +174,32 @@ extension ExplorerViewController {
         }
     }
 
+    /// Through SSH. Without a folder in the address it opens the one that the server starts with.
+    private func connect(_ s: Server, _ url: URL) {
+        guard connecting.insert(url).inserted else { return }
+        note = "Connecting to \(s.host)…"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let top = Remote.url(s), result = Result { () -> (URL, FileItem?) in
+                let path = url.path.isEmpty ? try Remote.with(top, { c, _ in try c.realPath(".") }) : url.path
+                let at = Files.clean(Remote.url(s, path)); return (at, try Remote.item(at))
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.connecting.remove(url); self.note = nil
+                switch result {
+                case .failure(let e): if !(e is Connection.Cancelled) { _ = self.ask("Cannot connect to “\(s.host)”.", e.localizedDescription, ["OK"], false) }
+                case .success(let (at, item)):
+                    Network.save(url, self.defaults); self.tree.reloadPlaces()
+                    if at.path == top.path || item?.isFolder == true { self.open(at) } else if item != nil { self.open(Files.parent(at), select: [at.lastPathComponent]) }
+                    else { self.open(top); _ = self.ask("“\(url.path)” does not exist on \(s.host).", "", ["OK"], false) }
+                }
+            }
+        }
+    }
+
     func eject(_ volume: URL) {
         guard !busy, !Transfers.shared.isActive else { _ = ask("Files are still being copied or moved.", "Eject the disk when that is done.", ["OK"], false); return }
+        if let s = Remote.split(volume)?.server { Remote.disconnect(s); return }
         let name = FileManager.default.displayName(atPath: volume.path)
         let local = (try? volume.resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
         for p in both { if Place.contains(volume, p.folder) { p.goHome(nil) }; p.preview.previewItem = nil }
@@ -188,7 +218,7 @@ extension ExplorerViewController {
 
     static func showAddressDialog(_ saved: [String]) -> String? {
         let a = NSAlert(), box = NSComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
-        a.messageText = "Connect to Server"; a.informativeText = "For example smb://server/share or \\\\server\\share"
+        a.messageText = "Connect to Server"; a.informativeText = "Shared folders: smb://server/share or \\\\server\\share\nSSH servers: sftp://name@server"
         a.icon = Theme.symbol("network", 40, Theme.blue)
         box.addItems(withObjectValues: saved); box.completes = true; box.stringValue = saved.first ?? "smb://"; box.setAccessibilityLabel("Server address")
         a.accessoryView = box; a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel")
@@ -204,9 +234,9 @@ extension ExplorerViewController {
             add("Open", #selector(openItem(_:)), node.url); add("Open in New Tab", #selector(openInTab(_:)), node.url); add("Open in New Window", #selector(openInWindow(_:)), node.url)
             add("Open in Terminal", #selector(terminalItem(_:)), node.url); add("Folder Sizes", #selector(sizesItem(_:)), node.url)
             menu.addItem(.separator())
-            add("Copy Path", #selector(copyItemPath(_:)), node.url); add("Show in Finder", #selector(showItemInFinder(_:)), node.url); add("Properties", #selector(itemProperties(_:)), node.url)
+            add("Copy Path", #selector(copyItemPath(_:)), node.url); if !Remote.isRemote(node.url) { add("Show in Finder", #selector(showItemInFinder(_:)), node.url) }; add("Properties", #selector(itemProperties(_:)), node.url)
             if canDelete(node) { menu.addItem(.separator()); add("Delete", #selector(deleteItem(_:)), node.url) }
-            if node.canEject { menu.addItem(.separator()); add("Eject", #selector(ejectItem(_:)), node.url) }
+            if node.canEject { menu.addItem(.separator()); add(Remote.isRemote(node.url) ? "Disconnect" : "Eject", #selector(ejectItem(_:)), node.url) }
         case .computer: add("Open", #selector(openItem(_:)), node.url)
         case .saved(let url): add("Connect", #selector(connectItem(_:)), url); add("Remove from List", #selector(forgetItem(_:)), url)
         case .server, .network, .connect: menu.addItem(withTitle: "Connect to Server…", action: #selector(connectToServer(_:)), keyEquivalent: "").target = self
@@ -215,7 +245,13 @@ extension ExplorerViewController {
     /// Everything but the starting points: no disks, shares, cloud drives, home folder, or Documents and its like.
     func canDelete(_ node: TreeNode) -> Bool { !busy && node.isFolder && !tree.places.contains { $0.url.path == node.url.path || Place.contains(node.url, $0.url) } }
     @objc func deleteItem(_ i: NSMenuItem) {
-        guard let url = i.representedObject as? URL, !busy, ask("Move “\(url.lastPathComponent)” to the Trash?", "The folder and everything in it.", ["Delete", "Cancel"], false).0 == 0 else { return }
+        guard let url = i.representedObject as? URL, !busy else { return }
+        if Remote.isRemote(url) {
+            guard askForGood("“\(url.lastPathComponent)” and everything in it") else { return }
+            for p in both where Place.contains(url, p.folder) { p.open(Files.parent(url)) }
+            deleteForGood([url]); return
+        }
+        guard ask("Move “\(url.lastPathComponent)” to the Trash?", "The folder and everything in it.", ["Delete", "Cancel"], false).0 == 0 else { return }
         // Out of the folder before it goes.
         for p in both where Place.contains(url, p.folder) { p.open(Files.parent(url)) }
         trash([url])
@@ -226,10 +262,24 @@ extension ExplorerViewController {
     @objc func openInTab(_ i: NSMenuItem) { if let u = target(i) { (NSApp.delegate as? AppDelegate)?.openWindow(u, tabOf: view.window) } }
     @objc func openInWindow(_ i: NSMenuItem) { if let u = target(i) { (NSApp.delegate as? AppDelegate)?.openWindow(u) } }
     private func target(_ i: NSMenuItem) -> URL? { i.representedObject as? URL ?? selection.first { $0.isFolder }?.url }
-    @objc private func copyItemPath(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(u.path, forType: .string); update() } }
+    @objc private func copyItemPath(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Remote.text(u), forType: .string); update() } }
     @objc private func showItemInFinder(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties([Files.item(u)]) } }
     @objc func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
     @objc private func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
-    @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults) } }
+    @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults); if let s = Server(u) { Connection.Keys.forget(s) } } }
+}
+
+/// The names of servers in the user's own settings for ssh.
+enum SSHConfig {
+    static func hosts(_ text: String? = nil) -> [String] {
+        let text = text ?? (try? String(contentsOf: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh/config"), encoding: .utf8)) ?? ""
+        var out: [String] = []
+        for line in text.split(whereSeparator: \.isNewline) {
+            let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "=" }).map(String.init)
+            guard words.first?.lowercased() == "host" else { continue }
+            for w in words.dropFirst() where !w.contains(where: { "*?!\"".contains($0) }) && !out.contains(w) && Server(key: w) != nil { out.append(w) }
+        }
+        return out
+    }
 }
