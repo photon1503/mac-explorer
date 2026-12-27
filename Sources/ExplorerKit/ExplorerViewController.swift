@@ -227,16 +227,19 @@ public final class ExplorerViewController: NSViewController {
         pathBar.onTyped = { [unowned self] in self.typed($0) }
         filter.font = Theme.font
         filter.target = self; filter.action = #selector(filterChanged(_:)); filter.sendsSearchStringImmediately = true; filter.delegate = self
-        let bar = NSStackView(views: [
+        // The second side is narrow and leaves out what the keyboard and the ribbon also do.
+        let views: [NSView?] = [
             arrow("arrow.left", "Back", "Back (⌥←)", #selector(goBack(_:))) { [unowned self] in !self.back.isEmpty },
             arrow("arrow.right", "Forward", "Forward (⌥→)", #selector(goForward(_:))) { [unowned self] in !self.forward.isEmpty },
-            arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty },
+            lead == nil ? arrow("chevron.down", "Recent locations", "Recent locations", #selector(historyMenu(_:))) { !Self.recent.isEmpty } : nil,
             arrow("arrow.up", "Up", "Up one folder (Backspace)", #selector(goUp(_:))) { [unowned self] in !self.isComputer },
             pathBar,
-            arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true },
+            lead == nil ? arrow("arrow.clockwise", "Refresh", "Refresh (F5)", #selector(refresh(_:))) { true } : nil,
             filter, narrowButton,
-        ] + (lead == nil ? [] : [arrow("xmark", "Close this side", "Close this side (⇧⌘D)", #selector(togglePair(_:))) { true }]))
-        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[3])
+            lead == nil ? nil : arrow("xmark", "Close this side", "Close this side (⇧⌘D)", #selector(togglePair(_:))) { true },
+        ]
+        let bar = NSStackView(views: views.compactMap { $0 })
+        bar.spacing = 2; bar.setCustomSpacing(8, after: bar.arrangedSubviews[lead == nil ? 3 : 2])
         bar.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 10)
         pathBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
         filterWidth = filter.widthAnchor.constraint(equalToConstant: lead == nil ? 200 : 120); filterWidth.isActive = true

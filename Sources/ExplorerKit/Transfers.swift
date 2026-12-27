@@ -24,11 +24,11 @@ final class Transfers: NSObject {
         let row = TransferRow(job); rows.append(row)
         if timer == nil { let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.tick() }; timer = t; RunLoop.main.add(t, forMode: .common) }
         // Counted beside the copying, which does not wait for it.
-        DispatchQueue.global(qos: .utility).async {
+        if !files.isEmpty { DispatchQueue.global(qos: .utility).async {
             var total: Int64 = 0
             for f in files { total += Sizes.of(f.path, stop: { job.isCancelled }).bytes }
             job.setTotal(total)
-        }
+        } }
         DispatchQueue.global(qos: .userInitiated).async {
             let out = run(job)
             DispatchQueue.main.async { self.end(row); done(out) }

@@ -24,7 +24,7 @@ final class FolderSizes: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private init(_ url: URL, _ onShow: @escaping (URL) -> Void) {
         folder = url; self.onShow = onShow
         super.init()
-        for (id, title, width) in [("name", "Name", 250.0), ("bar", "Share", 180), ("size", "Size on disk", 90), ("files", "Files", 70)] {
+        for (id, title, width) in [("name", "Name", 205.0), ("bar", "Share", 160), ("size", "Size on disk", 95), ("files", "Files", 60)] {
             let c = NSTableColumn(identifier: .init(id)); c.title = title; c.width = width; c.minWidth = 50
             if id == "size" || id == "files" { c.headerCell.alignment = .right }
             table.addTableColumn(c)
