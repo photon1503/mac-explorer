@@ -37,7 +37,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func openWindow(_ t: TabsController, frame: String? = nil) {
         let w = TabsController.window(t)
         t.mayClose = { [unowned self] in self.mayStop($0) }
-        t.moveOut = { [unowned self] in self.openWindow($0) }
+        t.moveOut = { [unowned self] vc, frame in self.openWindow(TabsController(vc), frame: frame.map(NSStringFromRect)) }
         t.onChange = { [weak self] in self?.saveSoon() }
         w.isRestorable = false
         w.contentMinSize = NSSize(width: 720, height: 380)

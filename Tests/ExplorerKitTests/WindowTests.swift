@@ -133,6 +133,35 @@ final class WindowTests: WindowCase {
         t.open(at("Downloads")); t.select(first); window.setContentSize(NSSize(width: 1016, height: 596)); window.makeKeyAndOrderFront(nil); settle(1)
         XCTAssertGreaterThan(first.tree.scroll.frame.width, 150); t.select(t.tabs[1]); settle(); XCTAssertGreaterThan(t.tabs[1].tree.scroll.frame.width, 150)
     }
+    func testDraggingTabs() throws {
+        window.close(); let d = UserDefaults(suiteName: "explorer-tests")!
+        func make(_ folder: String, _ x: CGFloat) -> (TabsController, NSWindow) {
+            let t = TabsController(ExplorerViewController(folder: at(folder), defaults: d)); t.make = { ExplorerViewController(folder: $0, defaults: d) }
+            let w = TabsController.window(t); w.setFrame(NSRect(x: x, y: 100, width: 500, height: 400), display: true); w.makeKeyAndOrderFront(nil); return (t, w)
+        }
+        let (a, one) = make("Documents", 20), (b, two) = make("Downloads", 530); window = one; defer { two.close() }
+        a.open(at("Documents/Letters")); settle(); let moved = a.tabs[0], stays = a.tabs[1]
+        func mouse(_ type: NSEvent.EventType, _ w: NSWindow, _ screen: NSPoint) -> NSEvent { NSEvent.mouseEvent(with: type, location: w.convertPoint(fromScreen: screen), modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+        func middle(_ v: NSView) -> NSPoint { v.window!.convertPoint(toScreen: v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)) }
+        func drag(_ v: TabView, _ stops: [NSPoint]) { let w = v.window!; v.mouseDown(with: mouse(.leftMouseDown, w, middle(v))); stops.forEach { v.mouseDragged(with: mouse(.leftMouseDragged, w, $0)) }; v.mouseUp(with: mouse(.leftMouseUp, w, stops.last!)) }
+        var out: [(ExplorerViewController, NSRect?)] = []; a.moveOut = { out.append(($0, $1)) }
+        // Along the row, also past its end; a little beside it is still the row.
+        var p = middle(a.strip.tabs[0]); p.x = one.frame.maxX - 5; p.y -= 25; drag(a.strip.tabs[0], [p]); XCTAssertTrue(a.tabs.last === moved); XCTAssertEqual(out.count, 0)
+        // Out and back again changes nothing.
+        let far = NSPoint(x: one.frame.midX, y: one.frame.midY); drag(a.strip.tabs[1], [far, middle(a.strip.tabs[1])]); XCTAssertEqual(out.count, 0); XCTAssertEqual(a.tabs.count, 2)
+        // Onto the tabs of the other window.
+        var q = middle(b.strip.tabs[0]); q.x = b.strip.tabs[0].window!.frame.maxX - 20; let v = a.strip.tabs[1]
+        v.mouseDown(with: mouse(.leftMouseDown, one, middle(v))); v.mouseDragged(with: mouse(.leftMouseDragged, one, q)); XCTAssertEqual(b.strip.mark, 1); v.mouseUp(with: mouse(.leftMouseUp, one, q))
+        XCTAssertEqual(out.count, 0); XCTAssertTrue(b.tabs.last === moved && b.current === moved); XCTAssertTrue(a.tabs.count == 1 && a.current === stays); XCTAssertNil(b.strip.mark); XCTAssertTrue(moved.view.window === two); settle(); XCTAssertGreaterThan(moved.items.count, 0)
+        // Anywhere else it becomes a window of the same size, there.
+        b.moveOut = { out.append(($0, $1)) }; let there = NSPoint(x: 700, y: 300); drag(b.strip.tabs[1], [there]); XCTAssertEqual(out.count, 1); XCTAssertTrue(out[0].0 === moved); let f = try XCTUnwrap(out[0].1); XCTAssertEqual(f.size, two.frame.size); XCTAssertTrue(f.contains(there)); XCTAssertEqual(b.tabs.count, 1)
+        // The only tab moves its window, and on other tabs it joins them and the window is gone.
+        let was = TabView.pointer; defer { TabView.pointer = was }; var at = middle(a.strip.tabs[0]); TabView.pointer = { at }
+        let only = a.strip.tabs[0], start = one.frame.origin; only.mouseDown(with: mouse(.leftMouseDown, one, at)); at.x += 30; at.y -= 40; only.mouseDragged(with: mouse(.leftMouseDragged, one, at))
+        XCTAssertEqual(one.frame.origin.x, start.x + 30, accuracy: 1); only.mouseUp(with: mouse(.leftMouseUp, one, at)); XCTAssertTrue(one.isVisible); XCTAssertEqual(out.count, 1)
+        only.mouseDown(with: mouse(.leftMouseDown, one, at)); at = NSPoint(x: middle(b.strip.tabs[0]).x - 30, y: middle(b.strip.tabs[0]).y); only.mouseDragged(with: mouse(.leftMouseDragged, one, at)); only.mouseUp(with: mouse(.leftMouseUp, one, at))
+        XCTAssertFalse(one.isVisible); XCTAssertTrue(b.tabs.first === stays); XCTAssertEqual(b.tabs.count, 2); XCTAssertTrue(b.current === stays); XCTAssertTrue(two.isVisible)
+    }
     func testTabs() throws {
         window.close(); let d = UserDefaults(suiteName: "explorer-tests")!
         let t = TabsController(vc); t.make = { ExplorerViewController(folder: $0, defaults: d) }
@@ -155,7 +184,7 @@ final class WindowTests: WindowCase {
         let drag = FakeDrag([at("Downloads/a.txt")], .copy), target = t.strip.tabs[0]; XCTAssertEqual(target.draggingEntered(drag), .copy); put("Downloads/b.txt", "B")
         let drop = FakeDrag([at("Downloads/b.txt")], .copy); XCTAssertTrue(target.performDragOperation(drop)); wait { self.text("Documents/Letters/b.txt") == "B" && !two.busy }
         var asked = 0; t.mayClose = { _ in asked += 1; return false }; t.close(two); XCTAssertEqual(t.tabs.count, 3, "still copying"); t.mayClose = { _ in asked += 1; return true }
-        var out: ExplorerViewController?; t.moveOut = { out = $0 }; let m = t.menu(two); t.moveItem(try XCTUnwrap(m.items.first { $0.title == "Move Tab to New Window" })); XCTAssertTrue(out === two); XCTAssertEqual(t.tabs.count, 2)
+        var out: ExplorerViewController?; t.moveOut = { v, _ in out = v }; let m = t.menu(two); t.moveItem(try XCTUnwrap(m.items.first { $0.title == "Move Tab to New Window" })); XCTAssertTrue(out === two); XCTAssertEqual(t.tabs.count, 2)
         t.close(vc); XCTAssertEqual(t.tabs.count, 1); XCTAssertEqual(t.current?.isComputer, true); XCTAssertEqual(asked, 2); XCTAssertEqual(t.strip.tabs.count, 1)
         for _ in 0..<15 { t.newTab(nil) }; window.setContentSize(NSSize(width: 760, height: 400)); settle(0.3); picture("tabs-many")
         XCTAssertLessThan(try XCTUnwrap(t.strip.tabs.last).frame.maxX, t.strip.bounds.width)

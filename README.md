@@ -35,7 +35,7 @@ Inside a zip file, without unpacking it:
 
 ## Features
 
-- Tabs in the title bar, as in Windows 11, with the path of the folder
+- Tabs in the title bar, as in Windows 11, with the path of the folder. Drag them to sort them, out of the window for a new one, or to another window
 - Ribbon with File, Home, Share and View tabs
 - "This Mac" with your folders and disks, as Windows has This PC
 - Quick Look with the space bar
