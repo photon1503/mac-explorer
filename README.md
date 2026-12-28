@@ -33,6 +33,10 @@ Inside a zip file, without unpacking it:
 
 ![Inside a zip file](docs/zip.png)
 
+FITS and XISF images with their headers as columns:
+
+![FITS images](docs/fits.png)
+
 ## Features
 
 - Tabs in the title bar, as in Windows 11, with the path of the folder. Drag them to sort them, out of the window for a new one, or to another window
@@ -54,6 +58,7 @@ Inside a zip file, without unpacking it:
 - Servers over SSH (SFTP): browse, copy, rename, delete and edit there as on your own disk
 - Servers and shares keep an icon in the folder tree and under This Mac, also when they are not connected: one click connects
 - Zip files open like folders: look inside, search, view files and copy them out without unpacking everything
+- FITS and XISF images: header values as columns, pictures in the preview and as icons, with an automatic stretch as in PixInsight
 - View any file as text or bytes, however large, and edit text files
 - Compare two folders: marks what is new or different on each side
 - F1 to F12 do what you choose
@@ -101,6 +106,20 @@ server, and keeps a password only if you tick the box for it, in your keychain.
 Double-click a zip file to look into it. Copy or drag out what you need, or choose **Extract** on the Share tab for everything.
 Zip files on servers and inside other zip files work too; those are copied to your Mac first. Nothing in a zip file can be changed, and
 files with a password or an unusual kind of compression are listed, but cannot be opened. To unpack with another app as before, use Open with.
+
+## FITS and XISF
+
+In a folder with `.fits`, `.fit`, `.fts`, `.fz` or `.xisf` files the list gets columns with what their headers say: object, filter, exposure, gain, temperature and dimensions.
+Right-click the column titles, or choose **Columns** on the View tab, to pick others or any keyword you type. Click a title to sort.
+
+The preview pane, large icons, Quick Look and the viewer (F3) draw the image. **Auto stretch** brightens the faint parts as Ctrl+A does in PixInsight,
+with the same formulas. **Link RGB** stretches all colors alike; switch it off to remove a color cast. This changes only what you see, never the file.
+
+In the viewer, zoom with a mouse wheel, a pinch or a double-click, and move by dragging. Keys: A stretch, L link, + and − zoom, 0 fit, 1 actual size. **Header** shows all keywords.
+
+- Reads all number formats, FITS packed with Rice or GZIP (`fpack`), and XISF packed with zlib or LZ4. XISF packed with Zstandard, and FITS packed with HCOMPRESS or PLIO, show their header only.
+- Shows the first image of a file. Raw images of color cameras appear gray, as they are not debayered.
+- Images on servers and in zip files have columns and a viewer, but no picture as icon. The preview fetches them up to 150 MB.
 
 ## Building
 

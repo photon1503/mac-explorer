@@ -60,6 +60,7 @@ final class AstroTests: TempCase {
         let s = Stretch.auto([[0.008, 0.009, 0.01, 0.011, 0.012]], linked: true)[0]; XCTAssertEqual(s.low, 0.01 - 2.8 * 1.4826 * 0.001, accuracy: 1e-6); XCTAssertEqual(s(0.01), 0.25, accuracy: 0.002); XCTAssertEqual(s(1), 1); XCTAssertEqual(s(0), 0)
         let pair: [[Float]] = [[0.01, 0.02, 0.03], [0.03, 0.04, 0.05]], one = Stretch.auto(pair, linked: true), each = Stretch.auto(pair, linked: false); XCTAssertEqual(one[0], one[1]); XCTAssertNotEqual(each[0], each[1]); XCTAssertEqual(each[1](0.04), 0.25, accuracy: 0.002)
         XCTAssertEqual(Stretch.auto([[0.97, 0.98, 0.99]], linked: false)[0].low, 0, "a negative")
+        XCTAssertEqual([Float(1).nextUp, 1, 0.5, 0, -1, .nan, .infinity].map(AstroPicture.level), [255, 255, 128, 0, 0, 0, 255], "the middle of a bright star is white")
         // The background of a dark sky becomes a quarter of the brightness, and without it stays black.
         try Sky.fits(600, 400, colours: false, seed: 5, []).write(to: at("s.fits")); var o = AstroPicture.Options(stretch: true, linked: true)
         func middle(_ i: CGImage) -> Int { let d = i.dataProvider!.data! as Data; return Int(d.sorted()[d.count / 2]) }

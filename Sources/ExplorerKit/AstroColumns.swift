@@ -74,7 +74,7 @@ enum AstroIndex {
     /// The whole header, for reading.
     static func header(_ f: AstroFile) -> String {
         let wide = min(32, f.keywords.map(\.name.count).max() ?? 8)
-        return "\(f.width) × \(f.height), \(f.channels == 3 ? "3 colours" : "1 channel"), \(f.format.bytes * 8)-bit\(f.format.isFloat ? " float" : "")\n\n" + f.keywords.map { k in
+        return "\(f.width) × \(f.height), \(f.channels == 3 ? "RGB" : "gray"), \(f.format.bytes * 8)-bit\(f.format.isFloat ? " float" : "")\n\n" + f.keywords.map { k in
             k.name.padding(toLength: max(wide, k.name.count), withPad: " ", startingAt: 0) + (k.value.isEmpty ? "  " : "  " + k.value) + (k.comment.isEmpty ? "" : (k.value.isEmpty ? "" : "   / ") + k.comment)
         }.joined(separator: "\n") + "\n"
     }

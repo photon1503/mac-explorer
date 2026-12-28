@@ -2,6 +2,7 @@
 - **Look into zip files** without unpacking them: double-click one and it opens like a folder. View files, search, and copy or drag out just what you need. Extract unpacks everything. Works for zip files on servers, too
 - **Icons for your servers:** network shares and SSH servers that you used stay in the folder tree and under This Mac. One click connects again
 - **Connect to server…** is now a tile under This Mac, the Connect button has a menu with your servers, and you choose between shared folder and SSH instead of typing `smb://` or `sftp://`
+- **FITS and XISF images:** object, filter, exposure, gain, temperature and any other keyword as columns to show and sort by. The preview, large icons, Quick Look and a viewer of its own draw the images, with an automatic stretch as Ctrl+A in PixInsight
 - **Drag tabs:** along the row to sort them, out of the window to get a new one, or onto the tabs of another window
 
 **Fixed**

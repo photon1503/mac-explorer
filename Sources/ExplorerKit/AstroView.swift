@@ -35,6 +35,8 @@ enum AstroPicture {
             set { let d = UserDefaults.standard; d.set(!newValue.stretch, forKey: "astroLinear"); d.set(!newValue.linked, forKey: "astroUnlinked"); cache.removeAllObjects() }
         }
     }
+    /// Rounding can give a little more than 1, which is white; what is no number is black.
+    static func level(_ t: Float) -> UInt8 { t > 0 ? UInt8(min(t, 1) * 255 + 0.5) : 0 }
     /// A picture of at most `most` pixels on its longer side. Reads the file twice: a part of the rows to measure, then what is shown.
     static func draw(_ url: URL, most: Int, _ o: Options, quick: Bool = false, stop: () -> Bool = { false }) throws -> (image: CGImage, file: AstroFile) {
         let f = try AstroFile(url), r = try f.rows(url), w = f.width, h = f.height, n = f.channels
@@ -77,7 +79,7 @@ enum AstroPicture {
                 }
                 bytes.withUnsafeMutableBufferPointer { p in
                     var at = oy * ow * per + c
-                    for i in 0..<ow { let v = count[i] > 0 ? sum[i] / count[i] * a + b : 0; let t = Stretch.mtf(m, v); p[at] = t >= 0 && t <= 1 ? UInt8(t * 255 + 0.5) : 0; at += per }
+                    for i in 0..<ow { let v = count[i] > 0 ? sum[i] / count[i] * a + b : 0; p[at] = level(Stretch.mtf(m, v)); at += per }
                 }
             }
         }
@@ -196,7 +198,7 @@ final class AstroView: NSView {
         CATransaction.commit()
         if isFit { fit() }; showWords()
     }
-    private func showWords() { words.stringValue = size == .zero ? "" : "\(Int(size.width)) × \(Int(size.height))     \(Int((scroll.magnification * (window?.backingScaleFactor ?? 1) * 100).rounded()))%" }
+    private func showWords() { words.stringValue = size == .zero ? "" : "\(Int(size.width)) × \(Int(size.height))  \(Int((scroll.magnification * (window?.backingScaleFactor ?? 1) * 100).rounded()))%" }
     override func layout() { super.layout(); if isFit { fit() } }
     private var fitting: CGFloat { let v = scroll.frame.size; return size.width > 0 && v.width > 1 && v.height > 1 ? min(v.width / size.width, v.height / size.height, 1) : 1 }
     func fit() { guard size != .zero else { return }; isFit = true; scroll.magnification = fitting; scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(scroll.contentView.bounds).origin); showWords() }
