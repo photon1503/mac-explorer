@@ -40,6 +40,7 @@ final class ScreenshotTests: XCTestCase {
         let end = Date().addingTimeInterval(20); while vc.items.count < 8, Date() < end { settle(0.1) } // a busy Mac takes its time
         settle(1)
         vc.table.selectRowIndexes([try XCTUnwrap(vc.items.firstIndex { $0.name == "Holiday plan.docx" })], byExtendingSelection: false)
+        XCTAssertGreaterThan(vc.tree.scroll.frame.width, 150, "the tree is there from the start")
         try shoot("details-light", .aqua); try shoot("details-dark", .darkAqua)
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)
         for u in ["sftp://web.example.com", "smb://nas/Photos"] { Network.save(URL(string: u)!, d) }
@@ -59,7 +60,7 @@ final class ScreenshotTests: XCTestCase {
         let f = FolderSizes.show(home) { _ in }; settle(2); w = f.window; try shoot("disk-map", .aqua); w.close()
         try "[Server]\nname = Website\nport = 8080\n\n[Pages]\nstart = index.html\nlanguage = en\n\n# Keep the last ten copies\n[Backup]\ntime = 02:30\nkeep = 10\n".write(to: Files.child(home, "Documents/settings.ini"), atomically: true, encoding: .utf8)
         let u = Files.child(home, "Documents/settings.ini"), e = try XCTUnwrap(FileWindow.show(try Files.item(u), u, edit: true)); e.window.setContentSize(NSSize(width: 640, height: 340)); w = e.window; try shoot("editor", .aqua); w.close(); w = whole
-        vc.open(Files.child(home, "Pictures")); settle(1)
+        Remote.disconnectAll(); vc.tree.reloadPlaces(); vc.open(Files.child(home, "Pictures")); settle(1); vc.tree.outline.scroll(.zero)
         vc.ribbon.tabs[2].performClick(nil); vc.togglePreview(nil); vc.largeIcons(nil); settle(1)
         vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(3)
         // Quick Look draws the preview in another process, which only a picture of the screen contains.

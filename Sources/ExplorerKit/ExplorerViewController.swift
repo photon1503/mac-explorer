@@ -864,6 +864,8 @@ extension ExplorerViewController: NSSplitViewDelegate {
     public func splitViewDidResizeSubviews(_ note: Notification) {
         tree.fit()
         // Only a drag of the divider carries its index.
+        // The view may get its size after viewDidLayout, and then the tree would stay without a width.
+        if !splitReady, note.object as? NSSplitView === split { DispatchQueue.main.async { [weak self] in if let s = self, !s.splitReady, s.split.bounds.width > 300 { s.placeDividers(); s.tree.fit() } } }
         guard lead == nil, note.object as? NSSplitView === split, note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
         if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }
         if !preview.isHidden { defaults.set(Double(preview.frame.width), forKey: "previewWidth") }

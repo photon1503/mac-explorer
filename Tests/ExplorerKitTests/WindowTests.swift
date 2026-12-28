@@ -127,6 +127,12 @@ final class WindowTests: WindowCase {
         answers = [0]; vc.deleteItem(i); wait { !Operations.exists(n.url) && !self.vc.busy }; settle()
         XCTAssertEqual(vc.folder.path, at("Documents").path); XCTAssertEqual(text("trash-Letters/a.txt"), "AAA"); XCTAssertFalse(vc.items.contains { $0.name == "Letters" }); XCTAssertEqual(asked.count, 2)
     }
+    func testTheTreeIsThereFromTheStart() {
+        window.close(); let d = UserDefaults(suiteName: "explorer-tests")!, first = ExplorerViewController(folder: at("Documents"), defaults: d)
+        let t = TabsController(first); window = TabsController.window(t); t.make = { ExplorerViewController(folder: $0, defaults: d) }
+        t.open(at("Downloads")); t.select(first); window.setContentSize(NSSize(width: 1016, height: 596)); window.makeKeyAndOrderFront(nil); settle(1)
+        XCTAssertGreaterThan(first.tree.scroll.frame.width, 150); t.select(t.tabs[1]); settle(); XCTAssertGreaterThan(t.tabs[1].tree.scroll.frame.width, 150)
+    }
     func testTabs() throws {
         window.close(); let d = UserDefaults(suiteName: "explorer-tests")!
         let t = TabsController(vc); t.make = { ExplorerViewController(folder: $0, defaults: d) }

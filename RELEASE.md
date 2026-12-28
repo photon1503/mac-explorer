@@ -3,6 +3,9 @@
 - **Icons for your servers:** network shares and SSH servers that you used stay in the folder tree and under This Mac. One click connects again
 - **Connect to server…** is now a tile under This Mac, the Connect button has a menu with your servers, and you choose between shared folder and SSH instead of typing `smb://` or `sftp://`
 
+**Fixed**
+- The folder tree could be missing in a tab until the window changed its size
+
 **Update:** choose Simple Explorer > Check for Updates…
 
 **Install:** download `SimpleExplorer.zip`, unzip it and move Simple Explorer to Applications. macOS blocks a download the first time: click **Done**, then System Settings > Privacy & Security > **Open Anyway** (German: **Fertig**, then **Dennoch öffnen**).
