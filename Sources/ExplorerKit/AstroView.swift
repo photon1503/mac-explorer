@@ -77,7 +77,7 @@ enum AstroPicture {
                 }
                 bytes.withUnsafeMutableBufferPointer { p in
                     var at = oy * ow * per + c
-                    for i in 0..<ow { let v = count[i] > 0 ? sum[i] / count[i] * a + b : 0; p[at] = UInt8(Stretch.mtf(m, v) * 255 + 0.5); at += per }
+                    for i in 0..<ow { let v = count[i] > 0 ? sum[i] / count[i] * a + b : 0; let t = Stretch.mtf(m, v); p[at] = t >= 0 && t <= 1 ? UInt8(t * 255 + 0.5) : 0; at += per }
                 }
             }
         }

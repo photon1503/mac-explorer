@@ -39,6 +39,8 @@ final class AstroFile {
     /// Up to `n` bytes; fewer at the end of the file.
     static func read(_ fd: Int32, _ at: Int64, _ n: Int) throws -> Data {
         guard at >= 0, n >= 0 else { throw OperationError("The file is damaged.") }
+        // A damaged header can ask for more than there is.
+        var info = stat(); let left = fstat(fd, &info) == 0 ? max(0, Int64(info.st_size) - at) : 0, n = Int(min(Int64(n), left))
         var d = Data(count: n), done = 0
         while done < n {
             let got = d.withUnsafeMutableBytes { pread(fd, $0.baseAddress! + done, n - done, off_t(at) + off_t(done)) }
@@ -65,7 +67,8 @@ final class AstroFile {
             var size: Int64 = n == 0 ? 0 : 1
             for d in dims { let (s, over) = size.multipliedReportingOverflow(by: Int64(d)); if over { throw bad() }; size = s }
             let (all, over) = size.multipliedReportingOverflow(by: Int64(abs(bits) / 8)); if over { throw bad() }
-            let data = all + Int64(b.int("PCOUNT") ?? 0)
+            let extra = Int64(b.int("PCOUNT") ?? 0); guard all < 1 << 50, extra >= 0, extra < 1 << 50, z.isEmpty || n == 2 else { throw bad() }
+            let data = all + extra
             let zn = z.isEmpty ? n : b.int("ZNAXIS") ?? 0
             if (z == "Z" || !isTable && b.text("XTENSION") != "TABLE"), zn >= 2, let w = b.int(z + "NAXIS1"), let h = b.int(z + "NAXIS2"), w > 0, h > 0 {
                 guard w < 1 << 20, h < 1 << 20 else { throw bad() }
@@ -154,18 +157,19 @@ final class AstroFile {
         guard let i = h.image else { throw bad("holds no image") }
         let g = (i["geometry"] ?? "").split(separator: ":").compactMap { Int($0) }
         guard g.count == 3, g.allSatisfy({ $0 > 0 && $0 < 1 << 20 }) else { throw bad("has more or less than two dimensions, which cannot be shown") }
+        guard g[0] * g[1] < 1 << 36, g[2] < 1 << 12 else { throw bad() }
         width = g[0]; height = g[1]; channels = g[2] >= 3 && i["colorSpace"] != "Gray" ? 3 : 1; planes = g[2]
         isMixed = i["pixelStorage"] == "Normal"; isBig = i["byteOrder"] == "big"
         switch i["sampleFormat"] { case "UInt8": format = .u8; case "UInt16": format = .u16; case "UInt32": format = .u32; case "UInt64": format = .u64; case "Float32": format = .f32; case "Float64": format = .f64; default: throw bad("has a kind of numbers that cannot be shown") }
         if let b = i["bounds"]?.split(separator: ":").compactMap({ Double($0) }), b.count == 2, b[1] > b[0] { range = (b[0], b[1]) }
         length = Int64(width * height * planes * format.bytes)
         let where_ = (i["location"] ?? "").split(separator: ":").map(String.init)
-        if where_.first == "attachment", where_.count == 3, let a = Int64(where_[1]), let l = Int64(where_[2]), a >= 0, l >= 0 { at = a; length = l } else if where_.first == "inline" || where_.first == "embedded" {
+        if where_.first == "attachment", where_.count == 3, let a = Int64(where_[1]), let l = Int64(where_[2]), a >= 0, l >= 0, a < 1 << 50, l < 1 << 50 { at = a; length = l } else if where_.first == "inline" || where_.first == "embedded" {
             let base = where_.first == "inline" ? where_.last : h.data["encoding"]
             guard base == "base64", let d = Data(base64Encoded: h.inline, options: .ignoreUnknownCharacters) else { throw bad() }
             inline = d; length = Int64(d.count)
         } else { throw bad("keeps its pixels in another file") }
-        if let c = (i["compression"] ?? h.data["compression"])?.split(separator: ":").map(String.init), c.count >= 2, let whole = Int(c[1]), whole >= 0 {
+        if let c = (i["compression"] ?? h.data["compression"])?.split(separator: ":").map(String.init), c.count >= 2, let whole = Int(c[1]), whole >= 0, whole < 1 << 40 {
             let kind = c[0].hasSuffix("+sh") ? String(c[0].dropLast(3)) : c[0]
             let parts = (i["subblocks"] ?? h.data["subblocks"] ?? "").split(separator: ":").compactMap { s -> (Int, Int)? in let p = s.split(separator: ",").compactMap { Int($0) }; return p.count == 2 && p[0] >= 0 && p[1] >= 0 ? (p[0], p[1]) : nil }
             packed = (kind, c[0].hasSuffix("+sh") ? (c.count > 2 ? Int(c[2]) ?? format.bytes : format.bytes) : 0, parts.isEmpty ? [(Int(length), whole)] : parts.map { (from: $0.0, to: $0.1) })
@@ -288,11 +292,11 @@ final class AstroFile {
                 switch text("TTYPE\(i)") { case "COMPRESSED_DATA": data = c; case "GZIP_COMPRESSED_DATA", "UNCOMPRESSED_DATA": plain = c; case "ZSCALE": scale = c; case "ZZERO": zero = c; default: break }
                 x += t == "X" ? (count + 7) / 8 : count * ((["L": 1, "B": 1, "A": 1, "I": 2, "J": 4, "E": 4, "K": 8, "D": 8, "C": 8, "P": 8, "M": 16, "Q": 16] as [Character: Int])[t] ?? 1)
             }
-            guard x <= rowBytes, size.allSatisfy({ $0 > 0 }), dims.allSatisfy({ $0 > 0 }), data != nil else { throw OperationError("“\(name)” is damaged.") }
+            guard x <= rowBytes, block > 0, rows >= 0, size.allSatisfy({ $0 > 0 }), dims.allSatisfy({ $0 > 0 }), data != nil else { throw OperationError("“\(name)” is damaged.") }
         }
         func unpack(_ fd: Int32, _ f: AstroFile) throws -> [Float] {
             let bad = OperationError("“\(name)” is damaged."), w = f.width, h = f.height, all = w * h * f.channels
-            guard all <= 1 << 31, Int64(rowBytes) * Int64(rows) < 1 << 31 else { throw bad }
+            guard all <= 1 << 29, rowBytes > 0, Int64(rowBytes) * Int64(rows) < 1 << 31 else { throw bad }
             let table = try AstroFile.read(fd, at, rowBytes * rows); guard table.count == rowBytes * rows else { throw bad }
             func big(_ at: Int, _ n: Int) -> UInt64 { var v: UInt64 = 0; for i in 0..<n { v = v << 8 | UInt64(table[table.startIndex + at + i]) }; return v }
             func piece(_ c: Column, _ r: Int) throws -> Data {

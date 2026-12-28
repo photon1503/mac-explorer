@@ -39,13 +39,14 @@ enum AstroIndex {
             // The start of the packed file is enough for the header.
             let a = try Zip.archive(z.archive); guard let e = a.entry(z.path) else { throw OperationError("“\(i.name)” does not exist any more.") }
             var d = Data(); do { try a.open { fd in try a.read(e, fd) { d.append(contentsOf: $0); if d.count > 2 << 20 { throw Enough() } } } } catch is Enough {}
-            return try AstroFile(i.name) { at, n in at >= d.count ? Data() : Data(d[Int(at)..<min(d.count, Int(at) + n)]) }
+            return try AstroFile(i.name) { at, n in at < 0 || at >= d.count ? Data() : Data(d[Int(at)..<min(d.count, Int(at) + n)]) }
         }
         guard Remote.isRemote(i.url) else { return try AstroFile(i.url) }
         return try Remote.with(i.url) { s, p in
             let h = try s.open(p, .read); defer { s.drop(h) }
             var have = Data(), from: Int64 = 0
             return try AstroFile(i.name) { at, n in
+                guard at >= 0, at < 1 << 50 else { throw OperationError("“\(i.name)” is damaged.") }
                 if at < from || at + Int64(n) > from + Int64(have.count) {
                     // One question for many small pieces.
                     let r = SFTP.Reader(s, h, from: UInt64(at), size: UInt64(at) + 1); from = at; have = Data()
