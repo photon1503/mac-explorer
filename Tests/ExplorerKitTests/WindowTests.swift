@@ -152,14 +152,14 @@ final class WindowTests: WindowCase {
         // Onto the tabs of the other window.
         var q = middle(b.strip.tabs[0]); q.x = b.strip.tabs[0].window!.frame.maxX - 20; let v = a.strip.tabs[1]
         v.mouseDown(with: mouse(.leftMouseDown, one, middle(v))); v.mouseDragged(with: mouse(.leftMouseDragged, one, q)); XCTAssertEqual(b.strip.mark, 1); v.mouseUp(with: mouse(.leftMouseUp, one, q))
-        XCTAssertEqual(out.count, 0); XCTAssertTrue(b.tabs.last === moved && b.current === moved); XCTAssertTrue(a.tabs.count == 1 && a.current === stays); XCTAssertNil(b.strip.mark); XCTAssertTrue(moved.view.window === two); settle(); XCTAssertGreaterThan(moved.items.count, 0)
+        XCTAssertEqual(out.count, 0); XCTAssertTrue(b.tabs.last === moved && b.current === moved); XCTAssertTrue(a.tabs.count == 1 && a.current === stays); XCTAssertNil(b.strip.mark); XCTAssertTrue(moved.view.window === two); settle(); XCTAssertGreaterThan(moved.items.count, 0); for v in [moved, stays] { XCTAssertGreaterThan(v.tree.scroll.frame.width, 150, "the tree came along") }
         // Anywhere else it becomes a window of the same size, there.
         b.moveOut = { out.append(($0, $1)) }; let there = NSPoint(x: 700, y: 300); drag(b.strip.tabs[1], [there]); XCTAssertEqual(out.count, 1); XCTAssertTrue(out[0].0 === moved); let f = try XCTUnwrap(out[0].1); XCTAssertEqual(f.size, two.frame.size); XCTAssertTrue(f.contains(there)); XCTAssertEqual(b.tabs.count, 1)
         // The only tab moves its window, and on other tabs it joins them and the window is gone.
-        let was = TabView.pointer; defer { TabView.pointer = was }; var at = middle(a.strip.tabs[0]); TabView.pointer = { at }
-        let only = a.strip.tabs[0], start = one.frame.origin; only.mouseDown(with: mouse(.leftMouseDown, one, at)); at.x += 30; at.y -= 40; only.mouseDragged(with: mouse(.leftMouseDragged, one, at))
-        XCTAssertEqual(one.frame.origin.x, start.x + 30, accuracy: 1); only.mouseUp(with: mouse(.leftMouseUp, one, at)); XCTAssertTrue(one.isVisible); XCTAssertEqual(out.count, 1)
-        only.mouseDown(with: mouse(.leftMouseDown, one, at)); at = NSPoint(x: middle(b.strip.tabs[0]).x - 30, y: middle(b.strip.tabs[0]).y); only.mouseDragged(with: mouse(.leftMouseDragged, one, at)); only.mouseUp(with: mouse(.leftMouseUp, one, at))
+        let was = TabView.pointer; defer { TabView.pointer = was }; var spot = middle(a.strip.tabs[0]); TabView.pointer = { spot }
+        let only = a.strip.tabs[0], start = one.frame.origin; only.mouseDown(with: mouse(.leftMouseDown, one, spot)); spot.x += 30; spot.y -= 40; only.mouseDragged(with: mouse(.leftMouseDragged, one, spot))
+        XCTAssertEqual(one.frame.origin.x, start.x + 30, accuracy: 1); only.mouseUp(with: mouse(.leftMouseUp, one, spot)); XCTAssertTrue(one.isVisible); XCTAssertEqual(out.count, 1)
+        only.mouseDown(with: mouse(.leftMouseDown, one, spot)); spot = NSPoint(x: middle(b.strip.tabs[0]).x - 30, y: middle(b.strip.tabs[0]).y); only.mouseDragged(with: mouse(.leftMouseDragged, one, spot)); only.mouseUp(with: mouse(.leftMouseUp, one, spot))
         XCTAssertFalse(one.isVisible); XCTAssertTrue(b.tabs.first === stays); XCTAssertEqual(b.tabs.count, 2); XCTAssertTrue(b.current === stays); XCTAssertTrue(two.isVisible)
     }
     func testTabs() throws {

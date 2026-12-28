@@ -28,7 +28,7 @@ final class TabsController: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     static func window(_ tabs: TabsController) -> NSWindow {
-        let w = NSWindow(contentViewController: tabs)
+        let w = TabWindow(contentViewController: tabs)
         w.styleMask.insert(.fullSizeContentView); w.titlebarAppearsTransparent = true; w.titleVisibility = .hidden
         w.tabbingMode = .disallowed; w.isReleasedWhenClosed = false
         return w
@@ -134,6 +134,15 @@ final class TabsController: NSViewController {
         let top = NSApp.orderedWindows.first { $0 !== own && $0.isVisible && !$0.ignoresMouseEvents && $0.frame.contains(p) }
         guard let t = top?.contentViewController as? TabsController, t.strip.contains(p) else { return nil }
         return t
+    }
+}
+
+/// Stays where it is put, also when a part of it is then outside the screen, as after dragging it by hand.
+final class TabWindow: NSWindow {
+    override func constrainFrameRect(_ f: NSRect, to screen: NSScreen?) -> NSRect {
+        var f = f
+        if let s = screen?.visibleFrame { f.origin.y = max(s.minY + 40 - f.height, min(f.minY, s.maxY - f.height)) }
+        return f
     }
 }
 
@@ -276,7 +285,7 @@ final class TabView: NSView, Hovers {
     static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private var from = NSPoint.zero, windowFrom = NSPoint.zero, ghost: NSPanel?, target: TabsController?, moves = false
     override func mouseDown(with e: NSEvent) {
-        drop(); moves = false; from = Self.pointer(); windowFrom = window?.frame.origin ?? .zero
+        drop(); moves = false; from = window?.convertPoint(toScreen: e.locationInWindow) ?? .zero; windowFrom = window?.frame.origin ?? .zero
         strip.owner?.select(vc)
     }
     /// Along the row a tab changes places. Away from it, it becomes a window, or goes to another one.

@@ -368,7 +368,11 @@ public final class ExplorerViewController: NSViewController {
             table.tableColumns[i].width = min(900, widest + (i == 0 ? 40 : 14))
         }
     }
+    /// The tree has no width yet, or lost it while the view was in no window. By hand it cannot get that narrow.
+    private var needsDividers: Bool { !placing && split.bounds.width > 300 && (!splitReady || lead == nil && !tree.scroll.isHidden && tree.scroll.frame.width < 100) }
+    private var placing = false
     private func placeDividers() {
+        placing = true; defer { placing = false }
         splitReady = false; split.adjustSubviews()
         let tree_ = defaults.double(forKey: "treeWidth"), side = defaults.double(forKey: "previewWidth")
         if lead == nil, !tree.scroll.isHidden { split.setPosition(tree_ > 0 ? tree_ : 230, ofDividerAt: 0) }
@@ -377,7 +381,7 @@ public final class ExplorerViewController: NSViewController {
     }
     public override func viewDidLayout() {
         super.viewDidLayout()
-        if !splitReady, split.bounds.width > 300 { placeDividers() }
+        if needsDividers { placeDividers() }
         placeSides()
         tree.fit()
     }
@@ -865,7 +869,7 @@ extension ExplorerViewController: NSSplitViewDelegate {
         tree.fit()
         // Only a drag of the divider carries its index.
         // The view may get its size after viewDidLayout, and then the tree would stay without a width.
-        if !splitReady, note.object as? NSSplitView === split { DispatchQueue.main.async { [weak self] in if let s = self, !s.splitReady, s.split.bounds.width > 300 { s.placeDividers(); s.tree.fit() } } }
+        if needsDividers, note.object as? NSSplitView === split { DispatchQueue.main.async { [weak self] in if let s = self, s.needsDividers { s.placeDividers(); s.tree.fit() } } }
         guard lead == nil, note.object as? NSSplitView === split, note.userInfo?["NSSplitViewDividerIndex"] != nil, NSApp.currentEvent?.type == .leftMouseDragged else { return }
         if !tree.scroll.isHidden { defaults.set(Double(tree.scroll.frame.width), forKey: "treeWidth") }
         if !preview.isHidden { defaults.set(Double(preview.frame.width), forKey: "previewWidth") }
