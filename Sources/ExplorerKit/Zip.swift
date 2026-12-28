@@ -89,6 +89,20 @@ final class ZipArchive {
             guard e.size >= 0, e.packed >= 0, e.offset >= 0 else { throw damaged }
             add(e, raw, isUTF8: flags & 0x800 != 0, &lastParent)
         }
+        tidy()
+    }
+    /// What macOS puts beside a file or folder in "._name": its attributes, not a file of its own.
+    private(set) var notes: [String: Entry] = [:]
+    private func tidy() {
+        let own = "__MACOSX"; var rest = false
+        for (dir, all) in folders {
+            let apart = dir == own || dir.hasPrefix(own + "/"), real = apart ? String(dir.dropFirst(own.count + 1)) : dir
+            for (name, e) in all where !e.isFolder {
+                let of = String(name.dropFirst(2))
+                if name.hasPrefix("._"), folders[real]?[of] != nil { notes[Self.join(real, of)] = e; if !apart { folders[dir]?[name] = nil } } else if apart { rest = true }
+            }
+        }
+        if !rest, folders[own] != nil { folders[""]?[own] = nil; folders = folders.filter { $0.key != own && !$0.key.hasPrefix(own + "/") } }
     }
     private static let old = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.dosLatinUS.rawValue)))
     private func add(_ e: Entry, _ raw: ArraySlice<UInt8>, isUTF8: Bool, _ lastParent: inout String) {
@@ -299,6 +313,13 @@ enum Zip {
         var began = false
         func fail(_ n: String) -> Error { OperationError("“\(n)”: \(String(cString: strerror(errno))).") }
         func times(_ e: ZipArchive.Entry) -> [timeval]? { e.modified.map { let t = timeval(tv_sec: Int($0.timeIntervalSince1970), tv_usec: 0); return [t, t] } }
+        /// Tags, icons and the like. Without them the file is still whole.
+        func attributes(_ path: String, _ to: String, _ fd: Int32) {
+            guard let n = a.notes[path], n.size < 64 << 20 else { return }
+            var d = Data(); let t = NSTemporaryDirectory() + "._" + UUID().uuidString; defer { unlink(t) }
+            guard (try? a.read(n, fd) { d.append(contentsOf: $0) }) != nil, (try? d.write(to: URL(fileURLWithPath: t))) != nil else { return }
+            copyfile(t, to, nil, copyfile_flags_t(COPYFILE_UNPACK | COPYFILE_XATTR | COPYFILE_NOFOLLOW))
+        }
         func take(_ e: ZipArchive.Entry, _ path: String, _ to: String, _ fd: Int32) throws {
             try job.check(); job.file(e.name)
             if e.isFolder {
@@ -310,6 +331,7 @@ enum Zip {
                     if access(to + "/" + name, F_OK) == 0 { name = Operations.freeName(name, in: URL(fileURLWithPath: to), isFolder: c.isFolder) }
                     try autoreleasepool { try take(c, ZipArchive.join(path, c.name), to + "/" + name, fd) }
                 }
+                attributes(path, to, fd)
                 if marked > 0 { setxattr(to, "com.apple.quarantine", mark, marked, 0, 0) }
                 if let t = times(e) { utimes(to, t) }
                 chmod(to, e.mode & 0o777 == 0 ? 0o755 : mode_t(e.mode & 0o777) | 0o700); return
@@ -329,6 +351,7 @@ enum Zip {
                 while at < b.count { let n = write(out, b.baseAddress! + at, b.count - at); if n < 0 { if errno == EINTR { continue }; throw fail(e.name) }; at += n }
                 job.advance(Int64(b.count))
             }
+            attributes(path, to, fd)
             if marked > 0 { fsetxattr(out, "com.apple.quarantine", mark, marked, 0, 0) }
             if let t = times(e) { futimes(out, t) }
             fchmod(out, e.mode & 0o777 == 0 ? 0o644 : mode_t(e.mode & 0o777) | 0o400)

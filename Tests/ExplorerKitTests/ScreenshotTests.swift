@@ -43,7 +43,7 @@ final class ScreenshotTests: XCTestCase {
         try shoot("details-light", .aqua); try shoot("details-dark", .darkAqua)
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)
         for u in ["sftp://web.example.com", "smb://nas/Photos"] { Network.save(URL(string: u)!, d) }
-        vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua); d.removeObject(forKey: "servers"); vc.tree.reloadPlaces()
+        w.setContentSize(NSSize(width: 1016, height: 690)); vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua); w.setContentSize(NSSize(width: 1016, height: 596)); d.removeObject(forKey: "servers"); vc.tree.reloadPlaces()
         for n in ["Website/css/style.css", "Website/images/logo.svg", "Website/index.html", "Website/about.html", "Website/Read me.txt"] { try put(n, n.count * 731, days: Double(n.count)) }
         try fm.removeItem(at: Files.child(home, "Documents/Website backup.zip")); try Operations.run("/usr/bin/zip", ["-qr", "Documents/Website backup.zip", "Website"], in: home); try fm.removeItem(at: Files.child(home, "Website"))
         vc.open(Files.child(home, "Documents/Website backup.zip/Website")); settle(1); vc.table.selectRowIndexes([2], byExtendingSelection: false); try shoot("zip", .aqua)

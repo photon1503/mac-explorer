@@ -242,6 +242,7 @@ final class WindowTests: WindowCase {
         var asks = 0; vc.askAddress = { _ in asks += 1; return nil }; vc.openRow(vc.items.count - 1); XCTAssertEqual(asks, 1)
         XCTAssertEqual(vc.serverMenu().items.filter { !$0.isSeparatorItem }.map(\.title).first, "data on saturn"); XCTAssertEqual(vc.serverMenu().items.last?.title, "Other Server…")
         vc.forgetItem(menu.items[1]); wait { !self.vc.items.contains { $0.name == "data on saturn" } }; XCTAssertFalse(vc.tree.roots.contains { $0.title == "data on saturn" })
+        XCTAssertTrue(vc.tree.roots.contains { $0.title == "Connect to server…" }, "always in view")
         let form = AddressForm(["sftp://nas"]); XCTAssertEqual(form.kind.selectedSegment, 1); form.box.stringValue = "nas:/music"; XCTAssertEqual(form.address, "sftp://nas/music")
     }
     func testLookIntoAZip() throws {
@@ -266,7 +267,8 @@ final class WindowTests: WindowCase {
         select("inner.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["inner"] && self.vc.tabTitle.hasSuffix("pack.zip/pack/inner.zip") }; XCTAssertEqual(vc.pathBar.crumbs.map(\.title), ["inner.zip"]); XCTAssertEqual(Zip.lasting(vc.folder).path, at("Documents").path)
         vc.goUp(nil); wait { self.vc.selection.first?.name == "inner.zip" }; XCTAssertEqual(vc.folder.path, zip.path)
         // The tree still marks the folder that the zip is in, and a click there leads out.
-        wait { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.at("Documents").path }; XCTAssertFalse(vc.tree.isOpen(at("Documents")))
+        vc.toggleHidden(nil) // the temporary folder is below a hidden one
+        wait("tree") { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.at("Documents").path }; XCTAssertFalse(vc.tree.isOpen(at("Documents")))
         vc.goUp(nil); vc.goUp(nil); wait { self.vc.selection.first?.name == "pack.zip" }; XCTAssertFalse(vc.isZip); vc.typed(zip.path + "/photo.jpg"); wait { self.vc.selection.first?.name == "photo.jpg" }
         // All of it, beside the zip.
         vc.unzipItems(nil); wait { self.vc.folder.path == self.at("Documents/pack (2)").path || self.vc.folder.lastPathComponent.hasPrefix("pack") && !self.vc.isZip }; XCTAssertEqual(text("Documents/\(vc.folder.lastPathComponent)/pack/Letters/deep/a.txt"), "inside")

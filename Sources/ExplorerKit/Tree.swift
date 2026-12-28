@@ -175,7 +175,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             return (p, n)
         }
         computer.children = nodes.filter(\.0.inComputer).map(\.1)
-        roots = [computer] + nodes.filter { !$0.0.inComputer }.map(\.1) + saved.map { TreeNode($0.title, $0.url, $0.icon, .saved($0.address!)) } + [network]
+        roots = [computer] + nodes.filter { !$0.0.inComputer }.map(\.1) + saved.map { TreeNode($0.title, $0.url, $0.icon, .saved($0.address!)) } + [TreeNode(Place.other.title, "plus.circle", Theme.blue, .connect), network]
         fillNetwork()
         quietly { outline.reloadData() }
         if let shown = shown { reveal(shown, scroll: false) }
@@ -190,7 +190,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private func fillNetwork() {
         let finder = ServerFinder.shared
         network.children = finder.servers.map { TreeNode($0.name, "desktopcomputer", Theme.blue, .server($0)) }
-            + [TreeNode(finder.isLooking && finder.services.isEmpty ? "Searching…" : "Connect to server…", finder.isLooking && finder.services.isEmpty ? "magnifyingglass" : "plus", Theme.dim, .connect)]
+        if network.children!.isEmpty { network.children = [finder.isLooking ? TreeNode("Searching…", "magnifyingglass", Theme.dim, .connect) : TreeNode("No servers found", "questionmark.circle", Theme.dim, .connect)] }
     }
     @objc private func networkChanged() {
         if Place.saved(defaults, places).map(\.address) != saved.map(\.address) { reloadPlaces(); return }

@@ -293,13 +293,16 @@ final class OperationsTests: TempCase {
         put("z/sub/a.txt", String(repeating: "abc ", count: 100_000)); put("z/ä.txt", "umlaut"); put("z/run.sh", "#!/bin/sh"); chmod(at("z/run.sh").path, 0o755); put("z/empty", "")
         try FileManager.default.createSymbolicLink(atPath: at("z/link").path, withDestinationPath: "sub/a.txt")
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: at("z/run.sh").path)
-        try Operations.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "z", "ditto.zip"], in: dir); XCTAssertNil(Operations.zip([at("z")], in: dir).error)
-        for n in ["ditto.zip", "z.zip"] {
+        for f in ["z/run.sh", "z/sub"] { setxattr(at(f).path, "com.example.tag", "red", 3, 0, 0) }
+        try Operations.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "z", "ditto.zip"], in: dir); try Operations.run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", "z", "finder.zip"], in: dir); XCTAssertNil(Operations.zip([at("z")], in: dir).error)
+        XCTAssertEqual(try Files.list(at("finder.zip")).map(\.name), ["z"])
+        for n in ["ditto.zip", "finder.zip", "z.zip"] {
             let all = try Files.list(at(n + "/z")); XCTAssertEqual(Set(all.map(\.name)), ["sub", "ä.txt", "run.sh", "empty", "link"], n)
             XCTAssertEqual(all.first { $0.name == "run.sh" }?.modified?.timeIntervalSince1970 ?? 0, 1_700_000_000, accuracy: 2, n)
             XCTAssertEqual(Sizes.total(at(n + "/z")).bytes, Int64(400_000 + 6 + 9 + 9)); XCTAssertEqual(Sizes.total(at(n + "/z")).files, 5)
             let out = Operations.transfer([at(n + "/z")], to: at("b"), move: false, clash: { _, _ in (.replace, false) }); XCTAssertNil(out.error, n)
             try Operations.run("/usr/bin/diff", ["-r", "z", "b/z"], in: dir); XCTAssertTrue(FileManager.default.isExecutableFile(atPath: at("b/z/run.sh").path)); XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: at("b/z/link").path), "sub/a.txt")
+            if n != "z.zip" { for f in ["b/z/run.sh", "b/z/sub"] { XCTAssertEqual(getxattr(at(f).path, "com.example.tag", nil, 0, 0, 0), 3, n + f) } }
             try FileManager.default.removeItem(at: at("b/z"))
             try Zip.copy(at(n + "/z/link"), to: at("followed"), job: TransferJob(), follow: true); XCTAssertEqual(text("followed")?.count, 400_000); try FileManager.default.removeItem(at: at("followed"))
         }
