@@ -102,8 +102,7 @@ public final class ExplorerViewController: NSViewController {
         self.folder = Files.clean(folder ?? last.flatMap { Files.isFolder($0) ? $0 : nil } ?? FileManager.default.homeDirectoryForCurrentUser)
         showHidden = defaults.bool(forKey: "hidden")
         layout = defaults.string(forKey: "layout").flatMap(Layout.init) ?? .details
-        sort = Sorting(defaults.string(forKey: "sortKey") ?? "name", ascending: defaults.object(forKey: "sortUp") as? Bool ?? true) ?? Sorting(key: .name,
-                       ascending: defaults.object(forKey: "sortUp") as? Bool ?? true)
+        sort = Sorting(defaults.string(forKey: "sortKey") ?? "name", ascending: defaults.object(forKey: "sortUp") as? Bool ?? true) ?? Sorting()
         super.init(nibName: nil, bundle: nil)
         isZip = Zip.split(self.folder) != nil
     }

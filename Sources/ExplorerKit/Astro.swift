@@ -71,7 +71,7 @@ final class AstroFile {
                 guard w < 1 << 20, h < 1 << 20 else { throw bad() }
                 width = w; height = h; channels = zn >= 3 && b.int(z + "NAXIS3") == 3 ? 3 : 1
                 scale = b.number("BSCALE") ?? 1; zero = b.number("BZERO") ?? 0; at = b.end; length = data; flips = b.text("ROWORDER")?.uppercased() == "BOTTOM-UP"
-                switch b.int(z + "BITPIX") { case 8?: format = .u8; case 16?: format = .i16; case 32?: format = .i32; case 64?: format = .i64; case -32?: format = .f32; case -64?: format = .f64; default: throw bad() }
+                switch b.int(z + "BITPIX") { case 8?: format = .u8; case 16?: format = .i16; case 32?: format = .i32; case 64?: format = .i64; case .some(-32): format = .f32; case .some(-64): format = .f64; default: throw bad() }
                 if !z.isEmpty { tiles = try Tiles(b.cards, at: b.end, rowBytes: dims[0], rows: dims.count > 1 ? dims[1] : 0, format, name) }
                 keywords = b.cards
                 // What the main header knows about the whole file.
@@ -246,7 +246,7 @@ final class AstroFile {
     static func gather(_ d: Data, _ size: Int) -> Data {
         let n = d.count / max(size, 1); guard size > 1, n > 0 else { return d }
         var out = Data(count: d.count)
-        out.withUnsafeMutableBytes { o in d.withUnsafeBytes { i in
+        out.withUnsafeMutableBytes { (o: UnsafeMutableRawBufferPointer) -> Void in d.withUnsafeBytes { (i: UnsafeRawBufferPointer) -> Void in
             for b in 0..<size { let from = b * n; for k in 0..<n { o[k * size + b] = i[from + k] } }
             for k in (n * size)..<d.count { o[k] = i[k] }
         } }
