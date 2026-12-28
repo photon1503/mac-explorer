@@ -18,9 +18,18 @@ struct FileItem: Equatable {
 }
 
 struct Sorting: Equatable {
-    enum Key: String { case name, date, type, size }
+    enum Key: String { case name, date, type, size, field }
     var key: Key = .name
     var ascending = true
+    /// For `field`: the keyword in the header of an image.
+    var field: String? = nil
+    /// As it is saved and as the columns are called.
+    var name: String { field.map { ExplorerViewController.astro + $0 } ?? key.rawValue }
+    init(key: Key = .name, ascending: Bool = true) { self.key = key; self.ascending = ascending }
+    init?(_ name: String, ascending: Bool) {
+        if name.hasPrefix(ExplorerViewController.astro) { key = .field; field = String(name.dropFirst(ExplorerViewController.astro.count)) } else if let k = Key(rawValue: name), k != .field { key = k } else { return nil }
+        self.ascending = ascending
+    }
 }
 
 enum Files {
@@ -79,7 +88,7 @@ enum Files {
             isHidden: name.hasPrefix(".") || (own?.isHidden ?? false),
             size: isFolder || isPackage ? nil : target?.fileSize.map(Int64.init),
             modified: target?.contentModificationDate,
-            type: isFolder ? "File folder" : target?.localizedTypeDescription ?? "File")
+            type: isFolder ? "File folder" : AstroFile.kind(name) ?? target?.localizedTypeDescription ?? "File")
     }
 
     static func isFolder(_ url: URL) -> Bool {
@@ -92,6 +101,8 @@ enum Files {
     /// Folders always come first, whatever the column.
     static func arrange(_ items: [FileItem], by sort: Sorting, showHidden: Bool, filter: String, narrow: SearchFilter = SearchFilter()) -> [FileItem] {
         let filter = filter.trimmingCharacters(in: .whitespaces)
+        var values: [String: String] = [:]
+        if let f = sort.field { for i in items where AstroFile.isOne(i) { if let d = AstroIndex.known(i) { let t = AstroIndex.text(f, d); if !t.isEmpty { values[i.url.path] = t } } } }
         return items
             .filter { (showHidden || !$0.isHidden) && (filter.isEmpty || $0.name.localizedStandardContains(filter)) && narrow.matches($0) }
             .sorted { a, b in
@@ -101,6 +112,11 @@ enum Files {
                 case .name: break
                 case .date: order = compare(a.modified ?? .distantPast, b.modified ?? .distantPast)
                 case .size: order = compare(a.size ?? -1, b.size ?? -1)
+                case .field:
+                    // What has no value stays at the end either way.
+                    let x = values[a.url.path], y = values[b.url.path]
+                    if (x == nil) != (y == nil) { return y == nil }
+                    if let x = x, let y = y { order = number(x).flatMap { n in number(y).map { compare(n, $0) } } ?? x.localizedStandardCompare(y) }
                 case .type: order = a.type.localizedStandardCompare(b.type)
                 }
                 if order == .orderedSame { order = a.name.localizedStandardCompare(b.name) }
@@ -108,6 +124,7 @@ enum Files {
             }
     }
 
+    private static func number(_ t: String) -> Double? { Double(t) ?? t.split(separator: " ").first.flatMap { Double($0) } }
     private static func compare<T: Comparable>(_ a: T, _ b: T) -> ComparisonResult {
         a < b ? .orderedAscending : a > b ? .orderedDescending : .orderedSame
     }

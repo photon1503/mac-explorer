@@ -17,7 +17,9 @@ extension ExplorerViewController: QLPreviewPanelDataSource, QLPreviewPanelDelega
     public func numberOfPreviewItems(in p: QLPreviewPanel!) -> Int { selection.count }
     public func previewPanel(_ p: QLPreviewPanel!, previewItemAt i: Int) -> QLPreviewItem! {
         let s = selection
-        return s.indices.contains(i) ? local(s[i]) as NSURL? : nil
+        guard s.indices.contains(i), let u = local(s[i]) else { return nil }
+        // Quick Look cannot read these, so it gets a picture of them.
+        return (AstroFile.isOne(s[i]) ? AstroPicture.glance(u) { [weak self] in self?.updateQuickLook() } : u) as NSURL?
     }
     public func previewPanel(_ p: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
         // Up and down move through the list; left and right stay with the panel, for several files.

@@ -583,7 +583,7 @@ enum Kinds {
     private static let lock = NSLock()
     private static var names: [String: String] = [:]
     static func description(_ ext: String) -> String {
-        let e = ext.lowercased(); lock.lock(); defer { lock.unlock() }
+        let e = ext.lowercased(); if let k = AstroFile.kind("." + e) { return k }; lock.lock(); defer { lock.unlock() }
         if let n = names[e] { return n }
         let n = e.isEmpty ? "File" : UTType(filenameExtension: e).flatMap { $0.isDynamic ? nil : $0.localizedDescription } ?? "\(e.uppercased()) file"
         names[e] = n; return n

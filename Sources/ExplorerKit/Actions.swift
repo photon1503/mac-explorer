@@ -148,6 +148,9 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
             let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
             i.target = self; i.representedObject = key.rawValue; i.state = sort.key == key ? .on : .off
         }
+        for f in table.tableColumns where !f.isHidden && f.identifier.rawValue.hasPrefix(Self.astro) {
+            let i = m.addItem(withTitle: f.title, action: #selector(sortBy(_:)), keyEquivalent: ""); i.target = self; i.representedObject = f.identifier.rawValue; i.state = sort.name == f.identifier.rawValue ? .on : .off
+        }
         m.addItem(.separator())
         for (up, title) in [(true, "Ascending"), (false, "Descending")] {
             let i = m.addItem(withTitle: title, action: #selector(sortBy(_:)), keyEquivalent: "")
@@ -157,7 +160,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     }
     @objc func sortBy(_ sender: NSMenuItem) {
         // The table reports the change, which sorts and saves it.
-        table.sortDescriptors = [NSSortDescriptor(key: sender.representedObject as? String ?? sort.key.rawValue, ascending: sender.representedObject as? Bool ?? sort.ascending)]
+        table.sortDescriptors = [NSSortDescriptor(key: sender.representedObject as? String ?? sort.name, ascending: sender.representedObject as? Bool ?? sort.ascending)]
         ribbon.update()
     }
 
@@ -402,6 +405,8 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         next(0)
     }
     private func start(_ f: FileItem, _ url: URL) {
+        // Without PixInsight or the like, the viewer here shows them.
+        if AstroFile.isOne(f), NSWorkspace.shared.urlForApplication(toOpen: url) == nil { FileWindow.open(f, url, edit: false); return }
         NSWorkspace.shared.open(url, configuration: .init()) { _, error in
             if let error = error { DispatchQueue.main.async { self.report("“\(f.name)” could not be opened.", error) } }
         }
@@ -469,6 +474,7 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
             if !Files.isAway(i.url) { rows.append(("Created", (try? i.url.resourceValues(forKeys: [.creationDateKey]))?.creationDate.map(date.string) ?? "unknown")) }
             rows.append(("Modified", i.modified.map(date.string) ?? "unknown"))
         }
+        if let i = one, AstroFile.isOne(i) { rows += AstroIndex.facts(i) }
         if sum?.partial == true { rows.append(("Note", "Some items could not be read.")) }
         return rows
     }
@@ -477,11 +483,13 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
         let a = NSAlert(), text = NSTextField(wrappingLabelWithString: "")
         func fill(_ sum: Sizes.Sum?) { text.stringValue = Self.facts(list, sum).map { "\($0.0):  \($0.1)" }.joined(separator: "\n") }
         fill(nil)
-        text.isSelectable = true; text.frame = NSRect(x: 0, y: 0, width: 340, height: 170)
+        let sky = list.count == 1 && AstroFile.isOne(first)
+        text.isSelectable = true; text.frame = NSRect(x: 0, y: 0, width: 340, height: sky ? 430 : 170)
         a.messageText = list.count == 1 ? first.name : "\(list.count) items"; a.accessoryView = text
         a.icon = list.count == 1 ? first.isFolder && Files.isAway(first.url) ? Theme.folder(32) : Kinds.icon(first.url) : NSImage(named: NSImage.multipleDocumentsName)
         let token = TransferJob() // only to stop the counting
         DispatchQueue.global(qos: .userInitiated).async {
+            if sky { AstroIndex.read(first) }
             var sum = Sizes.Sum()
             for i in list where !token.isCancelled { sum = sum + Sizes.total(i.url, stop: { token.isCancelled }) }
             let total = sum

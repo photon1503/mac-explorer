@@ -24,7 +24,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !some { comeForward() }
         return some
     }
-    public func applicationWillTerminate(_ note: Notification) { if !windows.isEmpty { save() }; Remote.disconnectAll() }
+    public func applicationWillTerminate(_ note: Notification) { if !windows.isEmpty { save() }; Remote.disconnectAll(); AstroPicture.forget() }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     private func tabs(_ w: NSWindow?) -> TabsController? { w?.contentViewController as? TabsController }

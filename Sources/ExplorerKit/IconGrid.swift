@@ -44,7 +44,7 @@ final class IconBack: NSView, Hovers {
 
 final class IconItem: NSCollectionViewItem {
     static let id = NSUserInterfaceItemIdentifier("icon")
-    private var url: URL?, size: NSLayoutConstraint!, request: QLThumbnailGenerator.Request?
+    private var url: URL?, size: NSLayoutConstraint!, request: QLThumbnailGenerator.Request?, ticket: AstroPicture.Ticket?
 
     override func loadView() {
         let back = IconBack(), icon = NSImageView(), label = NSTextField(wrappingLabelWithString: "")
@@ -64,7 +64,7 @@ final class IconItem: NSCollectionViewItem {
     override var isSelected: Bool { didSet { (view as? IconBack)?.isSelected = isSelected } }
     override var highlightState: NSCollectionViewItem.HighlightState { didSet { (view as? IconBack)?.isTarget = highlightState == .asDropTarget } }
     override func prepareForReuse() { super.prepareForReuse(); stop(); (view as? IconBack)?.isOver = false }
-    private func stop() { if let r = request { QLThumbnailGenerator.shared.cancel(r) }; request = nil; url = nil }
+    private func stop() { if let r = request { QLThumbnailGenerator.shared.cancel(r) }; request = nil; url = nil; ticket?.isOff = true; ticket = nil }
 
     func show(_ item: FileItem, size side: CGFloat, dimmed: Bool, picture: NSImage? = nil) {
         stop(); url = item.url; size.constant = side
@@ -73,6 +73,7 @@ final class IconItem: NSCollectionViewItem {
         if item.isFolder { imageView?.image = picture ?? Theme.folder(side); return }
         let icon = Kinds.icon(item.url).copy() as! NSImage; icon.size = NSSize(width: side, height: side)
         imageView?.image = icon
+        if AstroFile.isOne(item), !Files.isAway(item.url) { ticket = AstroPicture.icon(item, side) { [weak self] p in if self?.url == item.url { self?.imageView?.image = p } }; return }
         // Pictures, films and PDFs show themselves; a page of text would be blank at this size.
         guard !Files.isAway(item.url), let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
         let r = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side), scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)

@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(name: "ExplorerKit"),
         .executableTarget(name: "SimpleExplorer", dependencies: ["ExplorerKit"]),
-        .testTarget(name: "ExplorerKitTests", dependencies: ["ExplorerKit"]),
+        .testTarget(name: "ExplorerKitTests", dependencies: ["ExplorerKit"], exclude: ["Fixtures"]),
     ]
 )

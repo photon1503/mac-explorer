@@ -55,6 +55,13 @@ final class ScreenshotTests: XCTestCase {
         Connection.options = ["-F", ssh.dir.path + "/client"]; Connection.Keys.isOn = false
         vc.ribbon.tabs[0].performClick(nil); vc.open(Remote.url(Server(key: "nas")!, "/Users/Shared/website")); let late = Date().addingTimeInterval(20); while vc.items.count < 7, Date() < late { settle(0.1) }; XCTAssertEqual(vc.items.count, 7)
         vc.table.selectRowIndexes([3], byExtendingSelection: false); settle(1); try shoot("server", .aqua)
+        // Images of the night sky.
+        for (i, l) in [("M 42", "L", 60, -10.0, 100), ("M 42", "Ha", 300, -10.0, 100), ("NGC 7000", "Ha", 300, -10.1, 100), ("NGC 7000", "OIII", 300, -9.9, 100), ("M 31", "RGB", 120, -10.0, 0)].enumerated() {
+            let u = Files.child(home, "Astronomy/\(l.0) \(l.1) \(l.2)s.fits"); try fm.createDirectory(at: Files.parent(u), withIntermediateDirectories: true); try Sky.fits(1200, 800, colours: i == 4, seed: UInt64(i * 5 + 11), Sky.light(l.0, l.1, l.2, l.3, l.4, "2026-11-1\(i)")).write(to: u)
+        }
+        Remote.disconnectAll(); vc.tree.reloadPlaces(); vc.open(Files.child(home, "Astronomy")); settle(2); vc.tree.outline.scroll(.zero); vc.toggleTree(nil); vc.togglePreview(nil)
+        vc.table.selectRowIndexes([try XCTUnwrap(vc.items.firstIndex { $0.name.hasPrefix("M 31") })], byExtendingSelection: false); settle(3); try shoot("fits-columns", .aqua); vc.largeIcons(nil); settle(3); try shoot("fits-icons", .aqua); vc.details(nil); vc.togglePreview(nil); vc.toggleTree(nil)
+        let sky = try XCTUnwrap(vc.selection.first), wide = w; let fw = try XCTUnwrap(FileWindow.show(sky, sky.url, edit: false)); settle(4); w = fw.window; try shoot("fits-viewer", .aqua); w.close(); w = wide
         // The map of the disk, and the editor.
         let whole = w; for (n, s) in [("Movies/Summer.mov", 64), ("Movies/Garden.mp4", 22), ("Music/Album/One.mp3", 9), ("Music/Album/Two.mp3", 7), ("Music/Live.wav", 15), ("Downloads/Installer.dmg", 38), ("Downloads/Photos.zip", 26), ("Documents/Projects/House.pdf", 12), ("Documents/Projects/Plan.pptx", 8), ("Pictures/Panorama.tif", 18), ("Pictures/Raw.dng", 21)] { let u = Files.child(home, n); try fm.createDirectory(at: Files.parent(u), withIntermediateDirectories: true); try Data(repeating: 1, count: s << 20).write(to: u) }
         let f = FolderSizes.show(home) { _ in }; settle(2); w = f.window; try shoot("disk-map", .aqua); w.close()

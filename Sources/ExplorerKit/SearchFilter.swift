@@ -29,7 +29,7 @@ struct SearchFilter: Equatable {
         func isA(_ types: UTType...) -> Bool { UTType(filenameExtension: ext).map { t in types.contains { t.conforms(to: $0) } } ?? false }
         switch kind {
         case .documents: return Self.office.contains(ext)
-        case .pictures: return isA(.image)
+        case .pictures: return isA(.image) || AstroFile.isOne(i.name)
         case .music: return isA(.audio)
         case .videos: return isA(.movie, .video)
         case .archives: return Self.packed.contains(ext)

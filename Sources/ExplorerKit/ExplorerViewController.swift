@@ -26,6 +26,7 @@ public final class ExplorerViewController: NSViewController {
 
     let table = FileTable(), tree: TreeController, pathBar = PathBar()
     let filter = NSSearchField(), status = NSTextField(labelWithString: ""), spinner = NSProgressIndicator()
+    private(set) lazy var astroView = AstroView(frame: .zero)
     let icons = IconGrid(), preview = QLPreviewView(frame: .zero, style: .compact)!
     private var ownRibbon: Ribbon!
     var ribbon: Ribbon! { lead?.ribbon ?? ownRibbon }
@@ -101,7 +102,7 @@ public final class ExplorerViewController: NSViewController {
         self.folder = Files.clean(folder ?? last.flatMap { Files.isFolder($0) ? $0 : nil } ?? FileManager.default.homeDirectoryForCurrentUser)
         showHidden = defaults.bool(forKey: "hidden")
         layout = defaults.string(forKey: "layout").flatMap(Layout.init) ?? .details
-        sort = Sorting(key: defaults.string(forKey: "sortKey").flatMap(Sorting.Key.init) ?? .name,
+        sort = Sorting(defaults.string(forKey: "sortKey") ?? "name", ascending: defaults.object(forKey: "sortUp") as? Bool ?? true) ?? Sorting(key: .name,
                        ascending: defaults.object(forKey: "sortUp") as? Bool ?? true)
         super.init(nibName: nil, bundle: nil)
         isZip = Zip.split(self.folder) != nil
@@ -220,6 +221,7 @@ public final class ExplorerViewController: NSViewController {
             .init(title: "Current view", parts: [
                 .large(B(title: "Sort by", symbol: "arrow.up.arrow.down", color: blue, tip: "Sort by", action: #selector(sortMenu(_:)), menu: true)),
                 .small([B(title: "Fit columns", symbol: "arrow.left.and.right", color: dim, tip: "Make all columns fit their contents", action: #selector(fitColumns(_:)), on: { [unowned self] in self.active.layout == .details }),
+                        B(title: "Columns", symbol: "tablecells", color: dim, tip: "Choose the columns, also for the headers of FITS and XISF images", action: #selector(columnsMenu(_:)), menu: true, on: { [unowned self] in self.active.layout == .details && !self.active.isComputer }),
                         B(title: "Refresh", symbol: "arrow.clockwise", color: dim, tip: "Refresh (⌘R)", action: #selector(refresh(_:)))]),
             ]),
             .init(title: "Disk", parts: [
@@ -286,7 +288,7 @@ public final class ExplorerViewController: NSViewController {
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.backgroundColor = Theme.window; table.allowsMultipleSelection = true
         table.usesAlternatingRowBackgroundColors = false; table.verticalMotionCanBeginDrag = true
-        table.sortDescriptors = [NSSortDescriptor(key: sort.key.rawValue, ascending: sort.ascending)]
+        table.sortDescriptors = [NSSortDescriptor(key: sort.name, ascending: sort.ascending)]
         table.dataSource = self; table.delegate = self
         table.target = self; table.doubleAction = #selector(doubleClick(_:))
         table.registerForDraggedTypes(DragTypes.all)
@@ -294,6 +296,8 @@ public final class ExplorerViewController: NSViewController {
         table.setAccessibilityLabel("Files")
         let menu = NSMenu(); menu.delegate = self; menu.autoenablesItems = false; table.menu = menu
         if defaults === UserDefaults.standard { table.autosaveName = "files"; table.autosaveTableColumns = true }
+        let header = ColumnHeader(frame: table.headerView?.frame ?? NSRect(x: 0, y: 0, width: 100, height: 28)); header.make = { [unowned self] in self.makeColumnsMenu() }; table.headerView = header
+        NotificationCenter.default.addObserver(self, selector: #selector(showColumns), name: Self.columnsChanged, object: nil)
         let scroll = listScroll
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
         scroll.backgroundColor = Theme.window; scroll.borderType = .noBorder
@@ -549,7 +553,7 @@ public final class ExplorerViewController: NSViewController {
     private func load(select: [String]?, keep: Bool) {
         loadId += 1
         let id = loadId, dir = folder, saved = defaults; isLoading = !keep
-        if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
+        if !keep { forgetHeaders(); all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
         showPlaceholder()
         showTitle()
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
@@ -593,7 +597,7 @@ public final class ExplorerViewController: NSViewController {
         let text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         items = isComputer ? all.filter { text.isEmpty || $0.name.localizedStandardContains(text) } // in the order of the tree
             : Files.arrange(found ?? all, by: sort, showHidden: showHidden, filter: text, narrow: narrow)
-        table.reloadData(); icons.reloadData(); page.reload()
+        showColumns(); table.reloadData(); icons.reloadData(); page.reload()
         let rows = IndexSet(items.indices.filter { paths.contains(items[$0].url.path) || isComputer && select?.contains(items[$0].name) == true })
         table.selectRowIndexes(rows, byExtendingSelection: false)
         syncIcons()
@@ -606,6 +610,8 @@ public final class ExplorerViewController: NSViewController {
         message.isHidden = !items.isEmpty
         update()
     }
+    let headers: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 4; q.qualityOfService = .userInitiated; return q }()
+    var headersAsked: Set<String> = [], headerTimer: Timer?
     private var failedToRead = false, isLoading = false, glance: Timer?, refused: Set<String> = []
     private static let empty = "This folder is empty."
 
@@ -708,7 +714,11 @@ public final class ExplorerViewController: NSViewController {
         ribbon?.update()
         if !preview.isHidden {
             let one = selection.count == 1 ? local(selection[0]) : nil
-            if (preview.previewItem as? NSURL) as URL? != one { preview.previewItem = one.map { $0 as NSURL } }
+            let sky = one != nil && selection.count == 1 && AstroFile.isOne(selection[0])
+            if sky, astroView.superview == nil { astroView.most = 2400; astroView.frame = preview.bounds; astroView.autoresizingMask = [.width, .height]; preview.addSubview(astroView) }
+            astroView.isHidden = !sky; astroView.show(sky ? one : nil)
+            let other = sky ? nil : one
+            if (preview.previewItem as? NSURL) as URL? != other { preview.previewItem = other.map { $0 as NSURL } }
         }
         updateQuickLook(); showStatus()
     }
@@ -717,7 +727,7 @@ public final class ExplorerViewController: NSViewController {
         guard Files.isAway(i.url) else { return i.url }
         if let u = Checkout.shared.ready(i) { return u }
         glance?.invalidate(); glance = nil
-        guard !i.isFolder, let n = i.size, n < 30_000_000, !refused.contains(i.url.path) else { return nil }
+        guard !i.isFolder, let n = i.size, n < (AstroFile.isOne(i) ? 150_000_000 : 30_000_000), !refused.contains(i.url.path) else { return nil }
         // Not for each file that the arrow keys pass by.
         glance = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
             Checkout.shared.get(i, quiet: true) { r in if case .failure = r { self?.refused.insert(i.url.path) }; if self?.selection.contains(i) == true { self?.update() } }
@@ -783,15 +793,16 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
         case "date": return item.modified.map(Self.date.string) ?? ""
         case "type": return item.type + (item.isLink ? " (link)" : "")
         case "size": return item.size.map(Self.size) ?? ""
+        case _ where column.hasPrefix(Self.astro): return AstroFile.isOne(item) ? AstroIndex.known(item).map { AstroIndex.text(String(column.dropFirst(Self.astro.count)), $0) } ?? "" : ""
         default:
             let dir = Files.parent(item.url).path
             return dir == folder.path ? "" : String(dir.dropFirst(folder.path == "/" ? 1 : folder.path.count + 1))
         }
     }
     public func tableView(_ v: NSTableView, sortDescriptorsDidChange old: [NSSortDescriptor]) {
-        guard let d = v.sortDescriptors.first, let key = d.key.flatMap(Sorting.Key.init) else { return }
-        sort = Sorting(key: key, ascending: d.ascending)
-        defaults.set(key.rawValue, forKey: "sortKey"); defaults.set(d.ascending, forKey: "sortUp")
+        guard let d = v.sortDescriptors.first, let new = d.key.flatMap({ Sorting($0, ascending: d.ascending) }) else { return }
+        sort = new
+        defaults.set(new.name, forKey: "sortKey"); defaults.set(d.ascending, forKey: "sortUp")
         arrange()
     }
     public func tableViewSelectionDidChange(_ note: Notification) { if !syncing { syncIcons(); update() } }

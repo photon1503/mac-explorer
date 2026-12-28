@@ -22,6 +22,8 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let wrap = NSButton(checkboxWithTitle: "Wrap lines", target: nil, action: nil), edit = NSButton(title: "Edit", target: nil, action: nil), save = NSButton(title: "Save", target: nil, action: nil)
     let status = NSTextField(labelWithString: "")
     private let scroll = NSScrollView(), hold = NSView()
+    /// For FITS and XISF, with the header in place of the text.
+    private(set) var sky: AstroView?
     private(set) var mode = Mode.text, isEditing = false
     private(set) var isChanged = false { didSet { window.isDocumentEdited = isChanged; save.isEnabled = isChanged || isEditing && Remote.isRemote(item.url) } }
     private(set) var file: TextFile?
@@ -62,12 +64,14 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let start = Data(reader.read(0, 8192)), binary = TextFile.looksBinary(start), type = UTType(filenameExtension: url.pathExtension)
         // What macOS can show as a picture, film or document, and what is no text anyway.
         let looks = type.map { t in [UTType.image, .audiovisualContent, .pdf, .presentation, .spreadsheet, .rtf, .rtfd, .font].contains(where: t.conforms) || binary && t.conforms(to: .compositeContent) } ?? false
+        if AstroFile.isOne(item), let f = try? AstroFile(url) { sky = AstroView(frame: .zero); early = TextFile(text: AstroIndex.header(f)) }
         mode = looks && !(type?.conforms(to: .svg) ?? false) ? .preview : binary ? .bytes : .text
         build()
-        modes.setEnabled(!binary, forSegment: Mode.text.rawValue); show(mode)
+        if sky != nil { modes.setLabel("Header", forSegment: Mode.text.rawValue); mode = .preview }
+        modes.setEnabled(!binary || sky != nil, forSegment: Mode.text.rawValue); show(mode)
     }
     private static func date(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: Files.real(u).path))?[.modificationDate] as? Date }
-    var canEdit: Bool { modes.isEnabled(forSegment: Mode.text.rawValue) && size <= Self.mostToEdit && !Zip.isInside(item.url) }
+    var canEdit: Bool { sky == nil && modes.isEnabled(forSegment: Mode.text.rawValue) && size <= Self.mostToEdit && !Zip.isInside(item.url) }
 
     private func build() {
         window.title = item.name; window.isReleasedWhenClosed = false; window.isRestorable = false; window.tabbingMode = .disallowed; window.delegate = self; window.contentMinSize = NSSize(width: 480, height: 240)
@@ -97,8 +101,10 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
             hold.topAnchor.constraint(equalTo: line.bottomAnchor), hold.leadingAnchor.constraint(equalTo: back.leadingAnchor), hold.trailingAnchor.constraint(equalTo: back.trailingAnchor),
             status.topAnchor.constraint(equalTo: hold.bottomAnchor, constant: 5), status.leadingAnchor.constraint(equalTo: back.leadingAnchor, constant: 10), status.trailingAnchor.constraint(equalTo: back.trailingAnchor, constant: -10), status.bottomAnchor.constraint(equalTo: back.bottomAnchor, constant: -5),
         ])
-        for v in [scroll, pages, preview] as [NSView] { v.frame = hold.bounds; v.autoresizingMask = [.width, .height]; hold.addSubview(v) }
+        sky?.onShow = { [unowned self] in self.showStatus() }
+        for v in [scroll, pages, preview, sky].compactMap({ $0 }) as [NSView] { v.frame = hold.bounds; v.autoresizingMask = [.width, .height]; hold.addSubview(v) }
         window.contentView = back; applyWrap()
+        if sky != nil { window.setContentSize(NSSize(width: 980, height: 720)) }
     }
 
     // MARK: Showing
@@ -107,10 +113,10 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         // While editing, the other views would show the old state on the disk.
         if isEditing, m != .text { modes.selectedSegment = Mode.text.rawValue; NSSound.beep(); return }
         mode = m; modes.selectedSegment = m.rawValue
-        let paged = m == .bytes || m == .text && file == nil && size > Self.mostToShow
+        let paged = m == .bytes || m == .text && sky == nil && file == nil && size > Self.mostToShow
         if m == .text, !paged { load() }
-        pages.isText = m == .text; pages.isHidden = !paged; scroll.isHidden = m != .text || paged; preview.isHidden = m != .preview
-        preview.previewItem = m == .preview ? url as NSURL : nil
+        pages.isText = m == .text; pages.isHidden = !paged; scroll.isHidden = m != .text || paged; preview.isHidden = m != .preview || sky != nil; sky?.isHidden = m != .preview
+        preview.previewItem = m == .preview && sky == nil ? url as NSURL : nil; if m == .preview { sky?.show(url) }
         wrap.isHidden = m != .text || paged; if paged { pages.go(to: 0) }
         focus(); showStatus()
     }
@@ -119,7 +125,7 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         guard let f = early ?? (try? Data(contentsOf: url)).flatMap(TextFile.decode) else { modes.setEnabled(false, forSegment: Mode.text.rawValue); edit.isEnabled = false; if mode == .text { DispatchQueue.main.async { self.show(.bytes) } }; return }
         early = nil; file = f; text.string = f.text; text.setSelectedRange(NSRange(location: 0, length: 0)); text.scrollToBeginningOfDocument(nil); countLines()
     }
-    func focus() { window.makeFirstResponder(!pages.isHidden ? pages : !scroll.isHidden ? text : nil) }
+    func focus() { window.makeFirstResponder(!pages.isHidden ? pages : !scroll.isHidden ? text : sky) }
     @objc private func wrapPicked(_ sender: Any?) { UserDefaults.standard.set(wrap.state == .on, forKey: "viewerWrap"); applyWrap() }
     private func applyWrap() {
         let on = wrap.state == .on, huge = CGFloat.greatestFiniteMagnitude
@@ -188,8 +194,10 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         let mods = e.modifierFlags.intersection([.command, .option, .control, .shift]), c = e.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods.isEmpty {
             if e.keyCode == 53, text.window?.firstResponder === text || !pages.isHidden || mode == .preview { window.performClose(nil); return true }
+            if mode == .preview, let s = sky, s.key(e) { return true }
             switch FKeys.action(e) { case .edit?: startEditing(nil); return true; case .view?: window.performClose(nil); return true; case .some: return true; default: return false }
         }
+        if mode == .preview, let s = sky, mods == .command, "a+-=01".contains(c), !c.isEmpty { return s.key(e) }
         switch (mods, c) {
         case (.command, "s"): saveFile(nil)
         case (.command, "e"): startEditing(nil)
