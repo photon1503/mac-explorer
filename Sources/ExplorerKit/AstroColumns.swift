@@ -139,8 +139,8 @@ extension ExplorerViewController {
             let f = AstroIndex.field(id), c = NSTableColumn(identifier: .init(Self.astro + id))
             c.title = f.title; c.width = f.width; c.minWidth = 36; c.maxWidth = 2000; c.sortDescriptorPrototype = NSSortDescriptor(key: Self.astro + id, ascending: true)
             table.addTableColumn(c)
-            // Before the type, where they are in view.
-            if let to = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "type" }) { table.moveColumn(table.tableColumns.count - 1, toColumn: to) }
+            // After the name and the ones before it, where they are in view.
+            if let to = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == "date" }) { table.moveColumn(table.tableColumns.count - 1, toColumn: to) }
         }
         if !chosen.isEmpty, layout == .details { readHeaders() }
     }

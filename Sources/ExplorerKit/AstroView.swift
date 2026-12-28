@@ -130,7 +130,7 @@ final class AstroView: NSView {
         }
     }
     let scroll = NSScrollView(), message = NSTextField(labelWithString: "")
-    private let page = Page(), bar = NSStackView(), auto = NSButton(checkboxWithTitle: "Auto stretch", target: nil, action: nil), link = NSButton(checkboxWithTitle: "Same for all colours", target: nil, action: nil), words = NSTextField(labelWithString: "")
+    private let page = Page(), bar = NSStackView(), auto = NSButton(checkboxWithTitle: "Auto stretch", target: nil, action: nil), link = NSButton(checkboxWithTitle: "Link RGB", target: nil, action: nil), words = NSTextField(labelWithString: "")
     private(set) var url: URL?, picture: CGImage?, file: AstroFile?
     private var ticket = AstroPicture.Ticket(), size = NSSize.zero, isFit = true
     /// Larger ones are shown at half the size or less.

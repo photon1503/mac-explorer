@@ -77,7 +77,7 @@ final class AstroTests: TempCase {
     }
     func testLargeImageIsFast() throws {
         // As from a camera with 26 megapixels.
-        var d = Sky.fits(6248 / 8, 4176 / 8, colours: false, seed: 9, []); let small = d.dropFirst(2880).prefix(781 * 522 * 2), head = String(decoding: d.prefix(2880), as: UTF8.self).replacingOccurrences(of: "= 781", with: "= 6248").replacingOccurrences(of: "= 522", with: "= 4176")
+        var d = Sky.fits(6248 / 8, 4176 / 8, colours: false, seed: 9, []); let small = d.dropFirst(2880).prefix(781 * 522 * 2), head = String(decoding: d.prefix(2880), as: UTF8.self).replacingOccurrences(of: "= 781 ", with: "= 6248").replacingOccurrences(of: "= 522 ", with: "= 4176")
         d = Data(head.padding(toLength: 2880, withPad: " ", startingAt: 0).utf8); while d.count < 2880 + 6248 * 4176 * 2 { d.append(small) }; try d.write(to: at("big.fits"))
         for (n, most, quick) in [("icon", 192, true), ("preview", 2400, false), ("whole", 12000, false)] { let t = Date(); _ = try AstroPicture.draw(at("big.fits"), most: most, .init(), quick: quick); print("REAL 26 megapixels as \(n) in", Date().timeIntervalSince(t)) }
     }

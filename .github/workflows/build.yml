@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: SCAN=/Applications swift test --filter OperationsTests
+      - name: Images at the speed of the real app
+        run: swift test -c release -Xswiftc -enable-testing --scratch-path .fast --filter AstroTests
   ssh:
     # Real SSH servers of this Mac, started by the tests.
     runs-on: macos-latest
