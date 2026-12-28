@@ -583,7 +583,9 @@ final class WindowTests: WindowCase {
         let i = NSMenuItem(); i.representedObject = post; vc.mailAppPicked(i); XCTAssertEqual(Send.mailApp(vc.defaults)?.path, post.path); XCTAssertEqual(vc.makeMailAppMenu().items.filter { $0.state == .on }.map(\.title), ["Post"])
         select("notes.txt"); vc.emailItems(nil); wait("mail") { log("Post").contains("/Documents/notes.txt") }
         // A folder goes as a zip file.
-        select("Letters"); vc.emailItems(nil); wait("folder") { log("Post").contains("/Letters.zip") }; XCTAssertFalse(Operations.exists(at("Documents/Letters.zip")))
+        let packed = try Send.pack([at("Documents/Letters")], mail: true); XCTAssertEqual(packed.map(\.lastPathComponent), ["Letters.zip"]); XCTAssertTrue(Operations.exists(packed[0]))
+        wait("the app to quit") { !NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.lastPathComponent == "Post.app" } }; settle(1)
+        select("Letters"); XCTAssertEqual(vc.selection.count, 1); vc.emailItems(nil); settle(2); print("REAL post:", log("Post"), asked); wait("folder") { log("Post").contains("/Letters.zip") }; XCTAssertFalse(Operations.exists(at("Documents/Letters.zip")))
         XCTAssertTrue(Send.mustPack(at("x.eml"), mail: true)); XCTAssertFalse(Send.mustPack(at("x.eml"), mail: false))
         // In the share list, too.
         let list = vc.sharingServicePicker(NSSharingServicePicker(items: []), sharingServicesForItems: [at("Documents/notes.txt")], proposedSharingServices: []); XCTAssertEqual(list.map(\.title), ["Post", "Chat"])
