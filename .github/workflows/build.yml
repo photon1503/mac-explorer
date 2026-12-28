@@ -122,6 +122,9 @@ jobs:
           say 'key code 97'; names other-side 'demo*'
           say 'keystroke "d" using {command down, shift down}'; names one-folder 'demo*'
           say 'keystroke "a" using command down'; say 'key code 120'; sleep 1; screencapture -x app/real-rename.png; say 'key code 53'; names rename-cancelled 'demo*'
+          (cd /tmp/demo && mkdir pack && echo inside > pack/in.txt && zip -qr zz.zip pack && rm -r pack); sleep 2
+          say 'keystroke "zz"'; sleep 1; say 'key code 36'; names zip 'zz.zip*'; say 'key code 125'; say 'key code 36'; names zip-folder 'pack*'; say 'key code 125'; say 'key code 99'; names zip-view 'in.txt*'; say 'key code 53'
+          say 'key code 51'; sleep 1; say 'key code 51'; names zip-left 'demo*'; rm /tmp/demo/zz.zip; sleep 2; say 'key code 53'
           say 'key code 125'; say 'key code 125'; say 'key code 99'; names view 'hello.txt*'; say 'key code 53'; names view-closed 'demo*'
           say 'key code 118'; names edit 'hello.txt*'; say 'keystroke "typed by hand"'; say 'keystroke "s" using command down'; names saved 'hello.txt*'; grep -q "typed by hand" /tmp/demo/hello.txt; say 'key code 53'; names edit-closed 'demo*'
           say 'keystroke "w" using command down'; names close-tab 'Letters*'

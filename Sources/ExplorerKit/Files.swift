@@ -48,10 +48,14 @@ enum Files {
     static func list(_ dir: URL) throws -> [FileItem] {
         if isComputer(dir) { return Place.all().filter(\.inComputer).map(\.item) }
         if Remote.isRemote(dir) { return try Remote.list(dir) }
+        if let z = Zip.split(dir) { return try Zip.list(dir, z) }
         // Asking for all details at once matters on network shares.
         return try FileManager.default.contentsOfDirectory(at: real(dir), includingPropertiesForKeys: Array(keys))
             .map { item(child(dir, $0.lastPathComponent), known: $0) }
     }
+
+    /// On a server or inside a zip file: other apps cannot open it there.
+    static func isAway(_ url: URL) -> Bool { Remote.isRemote(url) || Zip.isInside(url) }
 
     /// For a person: the name of a folder, or of the server when it is the top one.
     static func title(_ url: URL) -> String {
@@ -62,6 +66,7 @@ enum Files {
     static func item(_ url: URL, known: URL? = nil) -> FileItem {
         // Without asking the server; its folders are listed with all details anyway.
         if Remote.isRemote(url) { return FileItem(url: url, name: title(url), isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: nil, type: "File folder") }
+        if known == nil, let z = Zip.split(url), !z.path.isEmpty, let e = Zip.entry(url) { return Zip.item(url, e) }
         let own = try? (known ?? url).resourceValues(forKeys: keys)
         let isLink = own?.isSymbolicLink ?? false
         // A link shows what it points to, as in Windows; a broken one shows itself.
@@ -79,6 +84,7 @@ enum Files {
 
     static func isFolder(_ url: URL) -> Bool {
         if isComputer(url) || Remote.isRemote(url) { return true }
+        if let z = Zip.split(url) { return z.path.isEmpty || Zip.entry(url)?.isFolder == true }
         var dir: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &dir) && dir.boolValue
     }

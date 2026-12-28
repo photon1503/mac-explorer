@@ -42,7 +42,11 @@ final class ScreenshotTests: XCTestCase {
         vc.table.selectRowIndexes([try XCTUnwrap(vc.items.firstIndex { $0.name == "Holiday plan.docx" })], byExtendingSelection: false)
         try shoot("details-light", .aqua); try shoot("details-dark", .darkAqua)
         vc.togglePair(nil); vc.second?.open(Files.child(home, "Pictures")); settle(1); vc.focusList(); try shoot("two-folders", .aqua); vc.togglePair(nil); settle(0.5)
-        vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua)
+        for u in ["sftp://web.example.com", "smb://nas/Photos"] { Network.save(URL(string: u)!, d) }
+        vc.open(Files.computer); settle(1); try shoot("this-mac", .aqua); d.removeObject(forKey: "servers"); vc.tree.reloadPlaces()
+        for n in ["Website/css/style.css", "Website/images/logo.svg", "Website/index.html", "Website/about.html", "Website/Read me.txt"] { try put(n, n.count * 731, days: Double(n.count)) }
+        try fm.removeItem(at: Files.child(home, "Documents/Website backup.zip")); try Operations.run("/usr/bin/zip", ["-qr", "Documents/Website backup.zip", "Website"], in: home); try fm.removeItem(at: Files.child(home, "Website"))
+        vc.open(Files.child(home, "Documents/Website backup.zip/Website")); settle(1); vc.table.selectRowIndexes([2], byExtendingSelection: false); try shoot("zip", .aqua)
         // A server, by the name it has in the SSH settings.
         for (p, n) in [("css/style.css", 14_200), ("images/logo.svg", 8_100), ("scripts/app.js", 48_000), ("index.html", 5_300), ("about.html", 3_900), ("robots.txt", 120), ("backup.tar.gz", 84_000_000)] { try put("../../../Users/Shared/website/" + p, n, days: Double(n % 60)) }
         let ssh = try TestServer(URL(fileURLWithPath: "/tmp/s\(UUID().uuidString.prefix(6))")); defer { Remote.disconnectAll(); ssh.stop(); try? fm.removeItem(at: ssh.dir) }

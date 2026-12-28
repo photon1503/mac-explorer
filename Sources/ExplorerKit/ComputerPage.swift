@@ -23,7 +23,7 @@ final class ComputerPage: NSObject, NSCollectionViewDataSource, NSCollectionView
     func reload() {
         func rows(_ belongs: (Place?) -> Bool) -> [Int] { owner.items.indices.filter { belongs(owner.place(owner.items[$0])) } }
         groups = !owner.isComputer ? [] : [
-            ("Folders", rows { $0?.isDisk != true }), ("Devices and drives", rows { $0?.isDisk == true && $0?.isShare == false }), ("Network locations", rows { $0?.isShare == true }),
+            ("Folders", rows { $0?.isDisk != true && $0?.isShare != true }), ("Devices and drives", rows { $0?.isDisk == true && $0?.isShare == false }), ("Network locations", rows { $0?.isShare == true }),
         ].filter { !$0.1.isEmpty }
         grid.reloadData()
     }
@@ -113,7 +113,7 @@ private final class TileItem: NSCollectionViewItem {
     override var highlightState: NSCollectionViewItem.HighlightState { didSet { (view as? IconBack)?.isTarget = highlightState == .asDropTarget } }
     override func prepareForReuse() { super.prepareForReuse(); (view as? IconBack)?.isOver = false }
     func show(_ item: FileItem, _ picture: NSImage?) {
-        imageView?.image = picture; textField?.stringValue = item.name; view.toolTip = item.url.path
+        imageView?.image = picture; textField?.stringValue = item.name; view.toolTip = item.space == nil || item.used != nil ? Remote.text(item.url) : item.type
         bar.isHidden = item.used == nil; bar.used = item.used ?? 0
         detail.isHidden = item.space == nil; detail.stringValue = item.space ?? ""
         view.setAccessibilityLabel(item.name + (item.space.map { ", " + $0 } ?? ""))

@@ -37,6 +37,7 @@ enum Copier {
 
     /// The target must not exist. What was begun is removed again when this fails or is cancelled.
     @discardableResult static func copy(_ src: URL, to dst: URL, job: TransferJob) throws -> Copied {
+        if Zip.isInside(src) { if Remote.isRemote(dst) { try Zip.copy(src, toServer: dst, job: job) } else { try Zip.copy(src, to: dst, job: job) }; return Copied() }
         if Remote.isRemote(src) || Remote.isRemote(dst) { return try Remote.copy(src, to: dst, job: job) }
         if Operations.exists(dst) { throw failure(EEXIST, dst.path) }
         var copied = Copied()
@@ -139,7 +140,7 @@ enum Sizes {
 
     /// Of a file or folder, on this Mac or a server.
     static func total(_ url: URL, stop: () -> Bool = { false }) -> Sum {
-        Remote.isRemote(url) ? Remote.sizes(url, stop: stop) : of(Files.real(url).path, skip: FolderSizes.skipped(url), stop: stop)
+        Remote.isRemote(url) ? Remote.sizes(url, stop: stop) : Zip.isInside(url) ? Zip.sizes(url, stop: stop) : of(Files.real(url).path, skip: FolderSizes.skipped(url), stop: stop)
     }
 
     /// `child` hears the sum of each item directly inside. Folders in `skip` are left out.

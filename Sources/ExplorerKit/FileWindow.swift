@@ -46,7 +46,7 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         do {
             let w = try FileWindow(item, url, read); all.append(w)
             if edit, !w.canEdit {
-                if ask("“\(item.name)” is not a text that can be edited here.", w.size > mostToEdit ? "It is larger than \(ExplorerViewController.size(Int64(mostToEdit)))." : "", ["View", "Cancel"]) != 0 { all.removeAll { $0 === w }; return nil }
+                if ask("“\(item.name)” is not a text that can be edited here.", Zip.isInside(item.url) ? "It is inside a zip file. Extract it first." : w.size > mostToEdit ? "It is larger than \(ExplorerViewController.size(Int64(mostToEdit)))." : "", ["View", "Cancel"]) != 0 { all.removeAll { $0 === w }; return nil }
             }
             if let last = all.dropLast().last { w.window.setFrameOrigin(NSPoint(x: last.window.frame.minX + 24, y: last.window.frame.minY - 24)) } else { w.window.center() }
             w.window.makeKeyAndOrderFront(nil); if edit, w.canEdit { w.startEditing(nil) } else { w.focus() }
@@ -67,7 +67,7 @@ final class FileWindow: NSObject, NSWindowDelegate, NSTextViewDelegate {
         modes.setEnabled(!binary, forSegment: Mode.text.rawValue); show(mode)
     }
     private static func date(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: Files.real(u).path))?[.modificationDate] as? Date }
-    var canEdit: Bool { modes.isEnabled(forSegment: Mode.text.rawValue) && size <= Self.mostToEdit }
+    var canEdit: Bool { modes.isEnabled(forSegment: Mode.text.rawValue) && size <= Self.mostToEdit && !Zip.isInside(item.url) }
 
     private func build() {
         window.title = item.name; window.isReleasedWhenClosed = false; window.isRestorable = false; window.tabbingMode = .disallowed; window.delegate = self; window.contentMinSize = NSSize(width: 480, height: 240)

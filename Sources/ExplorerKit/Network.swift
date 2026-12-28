@@ -25,6 +25,15 @@ enum Network {
         return url
     }
 
+    /// What was typed for one kind of server, as a whole address.
+    static func typed(_ text: String, ssh: Bool) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty || t.contains("://") || t.hasPrefix("\\\\") { return t }
+        if !ssh { return "smb://" + t }
+        // "me@server:/folder" is understood as it is; "server:/folder" would look like a port.
+        return t.contains("@") ? t : "sftp://" + t.replacingOccurrences(of: ":/", with: "/")
+    }
+
     /// Passwords belong in the keychain, never in the list of servers.
     static func withoutPassword(_ url: URL) -> URL {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
@@ -143,6 +152,24 @@ extension ExplorerViewController {
         }
         connect(url)
     }
+    /// The servers used before and those in the settings of ssh, for one click.
+    @objc func connectMenu(_ sender: Any?) {
+        let m = serverMenu()
+        if m.items.count < 2 { connectToServer(sender) } else { drop(m, below: sender) }
+    }
+    func serverMenu() -> NSMenu {
+        let m = NSMenu(), saved = Network.saved(defaults), known = Set(saved.compactMap { Server($0)?.key })
+        func add(_ u: URL) {
+            let i = m.addItem(withTitle: Network.title(u), action: #selector(connectItem(_:)), keyEquivalent: "")
+            i.target = self; i.representedObject = u; i.toolTip = u.absoluteString; i.image = Theme.symbol(Place.symbol(u), 12, Theme.blue, canvas: NSSize(width: 18, height: 16))
+        }
+        saved.forEach(add)
+        let hosts = SSHConfig.hosts().filter { !known.contains($0) }.prefix(20).compactMap { URL(string: "sftp://" + $0) }
+        if !hosts.isEmpty { if !m.items.isEmpty { m.addItem(.separator()) }; hosts.forEach(add) }
+        if !m.items.isEmpty { m.addItem(.separator()) }
+        m.addItem(withTitle: "Other Server…", action: #selector(connectToServer(_:)), keyEquivalent: "").target = self
+        return m
+    }
     func connect(_ service: NetService) {
         note = "Looking for \(service.name)…"
         ServerFinder.shared.address(of: service) { [weak self] url in
@@ -217,13 +244,12 @@ extension ExplorerViewController {
     @objc func ejectDisk(_ sender: Any?) { if let v = ejectable { eject(v) } }
 
     static func showAddressDialog(_ saved: [String]) -> String? {
-        let a = NSAlert(), box = NSComboBox(frame: NSRect(x: 0, y: 0, width: 320, height: 26))
-        a.messageText = "Connect to Server"; a.informativeText = "Shared folders: smb://server/share or \\\\server\\share\nSSH servers: sftp://name@server"
+        let a = NSAlert(), form = AddressForm(saved)
+        a.messageText = "Connect to Server"; a.informativeText = "Afterwards you find it in the folder tree and under This Mac."
         a.icon = Theme.symbol("network", 40, Theme.blue)
-        box.addItems(withObjectValues: saved); box.completes = true; box.stringValue = saved.first ?? "smb://"; box.setAccessibilityLabel("Server address")
-        a.accessoryView = box; a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = box
-        return a.runModal() == .alertFirstButtonReturn ? box.stringValue : nil
+        a.accessoryView = form.view; a.addButton(withTitle: "Connect"); a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = form.box
+        return a.runModal() == .alertFirstButtonReturn ? form.address : nil
     }
 
     // MARK: Menu of the tree
@@ -266,8 +292,29 @@ extension ExplorerViewController {
     @objc private func showItemInFinder(_ i: NSMenuItem) { if let u = i.representedObject as? URL { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
     @objc private func itemProperties(_ i: NSMenuItem) { if let u = i.representedObject as? URL { showProperties([Files.item(u)]) } }
     @objc func ejectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { eject(u) } }
-    @objc private func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
-    @objc private func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults); if let s = Server(u) { Connection.Keys.forget(s) } } }
+    @objc func connectItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { connect(u) } }
+    @objc func forgetItem(_ i: NSMenuItem) { if let u = i.representedObject as? URL { Network.forget(u, defaults); if let s = Server(u) { Connection.Keys.forget(s) } } }
+}
+
+/// Kind of server and its address. Whole addresses such as smb://server/share work with either kind.
+final class AddressForm: NSObject {
+    let view = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 82)), box = NSComboBox(frame: NSRect(x: 0, y: 22, width: 330, height: 26))
+    let kind = NSSegmentedControl(labels: ["Shared folder (SMB)", "SSH server (SFTP)"], trackingMode: .selectOne, target: nil, action: nil)
+    private let hint = NSTextField(labelWithString: "")
+    init(_ saved: [String]) {
+        super.init()
+        kind.frame = NSRect(x: 0, y: 56, width: 330, height: 24); kind.segmentDistribution = .fillEqually; kind.target = self; kind.action = #selector(picked(_:))
+        kind.selectedSegment = saved.first.flatMap { URL(string: $0) }.flatMap { Server($0) } == nil ? 0 : 1
+        box.addItems(withObjectValues: saved); box.completes = true; box.setAccessibilityLabel("Server address")
+        hint.font = .systemFont(ofSize: 11); hint.textColor = .secondaryLabelColor; hint.frame = NSRect(x: 2, y: 0, width: 326, height: 16)
+        [kind, box, hint].forEach(view.addSubview); picked(nil)
+    }
+    @objc private func picked(_ sender: Any?) {
+        let ssh = kind.selectedSegment == 1
+        box.placeholderString = ssh ? "name@server" : "server/share"
+        hint.stringValue = ssh ? "With a folder: name@server:/folder" : "Also \\\\server\\share, as in Windows"
+    }
+    var address: String { Network.typed(box.stringValue, ssh: kind.selectedSegment == 1) }
 }
 
 /// The names of servers in the user's own settings for ssh.

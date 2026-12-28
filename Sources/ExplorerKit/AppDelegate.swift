@@ -72,7 +72,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
     private func save() {
-        SavedWindow.save(windows.compactMap { w in tabs(w).map { SavedWindow(tabs: $0.tabs.map(\.folder.path), current: $0.current.flatMap($0.index) ?? 0, frame: NSStringFromRect(w.frame), others: $0.tabs.map { $0.otherFolder?.path ?? "" }) } }, defaults)
+        SavedWindow.save(windows.compactMap { w in tabs(w).map { SavedWindow(tabs: $0.tabs.map { Zip.lasting($0.folder).path }, current: $0.current.flatMap($0.index) ?? 0, frame: NSStringFromRect(w.frame), others: $0.tabs.map { $0.otherFolder.map { Zip.lasting($0).path } ?? "" }) } }, defaults)
     }
     public func windowDidMove(_ note: Notification) { saveSoon() }
     public func windowDidResize(_ note: Notification) { saveSoon() }

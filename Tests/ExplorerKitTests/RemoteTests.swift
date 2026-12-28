@@ -233,6 +233,15 @@ final class RemoteTests: RemoteCase {
         // Changed there after it was closed here: the new version comes.
         put("Documents/config.ini", "a colleague's longer version"); vc.refresh(nil); wait { self.vc.items.first { $0.name == "config.ini" }?.size == 28 }; select("config.ini"); vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; XCTAssertEqual(FileWindow.all.first?.text.string, "a colleague's longer version"); FileWindow.all.first?.window.close(); wait { FileWindow.all.isEmpty }
     }
+    func testZipOnTheServer() throws {
+        put("Documents/pack/Letters/a.txt", "inside"); XCTAssertNil(Operations.zip([at("Documents/pack")], in: at("Documents")).error)
+        vc.open(far("Documents")); wait { self.vc.items.contains { $0.name == "pack.zip" } }; select("pack.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["pack"] }
+        XCTAssertTrue(vc.isZip); XCTAssertEqual(vc.tabTitle, Remote.text(far("Documents/pack.zip"))); XCTAssertFalse(vc.canExtract)
+        vc.openRow(0); wait { self.vc.items.map(\.name) == ["Letters"] }
+        // From a zip straight to the server.
+        XCTAssertNil(Operations.transfer([vc.items[0].url], to: far("Downloads"), move: false, clash: { _, _ in (.cancel, false) }).error); XCTAssertEqual(text("Downloads/Letters/a.txt"), "inside")
+        vc.goUp(nil); vc.goUp(nil); wait { self.vc.selection.first?.name == "pack.zip" }; XCTAssertEqual(vc.folder.path, far("Documents").path)
+    }
     func testPreviewComesFromTheServer() throws {
         vc.open(far("Documents")); wait { self.vc.items.count == 6 }; vc.togglePreview(nil); select("notes.txt")
         wait("preview") { (self.vc.preview.previewItem as? NSURL)?.lastPathComponent == "notes.txt" }; vc.togglePreview(nil)

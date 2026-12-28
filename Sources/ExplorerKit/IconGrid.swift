@@ -74,7 +74,7 @@ final class IconItem: NSCollectionViewItem {
         let icon = Kinds.icon(item.url).copy() as! NSImage; icon.size = NSSize(width: side, height: side)
         imageView?.image = icon
         // Pictures, films and PDFs show themselves; a page of text would be blank at this size.
-        guard !Remote.isRemote(item.url), let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
+        guard !Files.isAway(item.url), let type = UTType(filenameExtension: item.url.pathExtension), [UTType.image, .movie, .pdf].contains(where: type.conforms) else { return }
         let r = QLThumbnailGenerator.Request(fileAt: item.url, size: CGSize(width: side, height: side), scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
         request = r
         QLThumbnailGenerator.shared.generateBestRepresentation(for: r) { [weak self] rep, _ in
@@ -97,7 +97,7 @@ extension ExplorerViewController: NSCollectionViewDataSource, NSCollectionViewDe
     public func collectionView(_ v: NSCollectionView, canDragItemsAt paths: Set<IndexPath>, with event: NSEvent) -> Bool { renaming == nil && !isComputer }
     public func collectionView(_ v: NSCollectionView, pasteboardWriterForItemAt path: IndexPath) -> NSPasteboardWriting? { dragged(items[path.item]) }
     public func collectionView(_ v: NSCollectionView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, dragOperation op: NSDragOperation) {
-        if op == .delete { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
+        if op == .delete, !isZip { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
     }
     public func collectionView(_ v: NSCollectionView, validateDrop info: NSDraggingInfo, proposedIndexPath: AutoreleasingUnsafeMutablePointer<NSIndexPath>, dropOperation: UnsafeMutablePointer<NSCollectionView.DropOperation>) -> NSDragOperation {
         if let over = v.indexPathForItem(at: v.convert(info.draggingLocation, from: nil)), items.indices.contains(over.item), items[over.item].isFolder {

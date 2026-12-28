@@ -60,13 +60,17 @@ public final class ExplorerViewController: NSViewController {
     private(set) var busy = false
     /// The page of This Mac lists places. They can be opened, but not moved, renamed or deleted from there.
     var isComputer: Bool { Files.isComputer(folder) }
-    var canWrite: Bool { !busy && !isComputer }
+    var canWrite: Bool { canTake && !isZip }
+    /// Whether files can be copied from here.
+    var canTake: Bool { !busy && !isComputer }
+    /// Inside a zip file, which can be read but not changed.
+    private(set) var isZip = false
     var isRemote: Bool { Remote.isRemote(folder) }
     /// For what works with files on this Mac only.
-    var hasLocal: Bool { !isRemote && !selection.isEmpty }
+    var hasLocal: Bool { !isRemote && !isZip && !selection.isEmpty && !selection.contains { Remote.isRemote($0.url) } }
     /// For things that need a folder that exists.
     var realFolder: URL { isComputer ? URL(fileURLWithPath: "/", isDirectory: false) : folder }
-    func place(_ item: FileItem) -> Place? { isComputer ? tree.places.first { $0.url.path == item.url.path } : nil }
+    func place(_ item: FileItem) -> Place? { isComputer ? (tree.places + tree.saved + [Place.other]).first { $0.url.path == item.url.path } : nil }
     var showHidden: Bool { didSet { defaults.set(showHidden, forKey: "hidden") } }
     var sort: Sorting
     let promiseQueue = OperationQueue()
@@ -100,6 +104,7 @@ public final class ExplorerViewController: NSViewController {
         sort = Sorting(key: defaults.string(forKey: "sortKey").flatMap(Sorting.Key.init) ?? .name,
                        ascending: defaults.object(forKey: "sortUp") as? Bool ?? true)
         super.init(nibName: nil, bundle: nil)
+        isZip = Zip.split(self.folder) != nil
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { watcher?.cancel(); NotificationCenter.default.removeObserver(self); NSWorkspace.shared.notificationCenter.removeObserver(self) }
@@ -150,7 +155,7 @@ public final class ExplorerViewController: NSViewController {
     private func makeRibbon() -> Ribbon {
         typealias B = Ribbon.Button
         let some = { [unowned self] in !self.active.selection.isEmpty }, free = { [unowned self] in !self.active.selection.isEmpty && self.active.canWrite }, here = { [unowned self] in self.active.hasLocal }
-        let file = { [unowned self] in self.active.selection.first.map { !$0.isFolder && !$0.isPackage } ?? false }
+        let file = { [unowned self] in self.active.selection.first.map { !$0.isFolder && !$0.isPackage } ?? false && !self.active.isZip }
         let idle = { [unowned self] in self.active.canWrite }, paste = { [unowned self] in self.active.canPaste }
         let gold = NSColor.pair(0xD9981A, 0xFFD86B), blue = Theme.blue, dim = Theme.dim
         let home: [Ribbon.Group] = [
@@ -163,7 +168,7 @@ public final class ExplorerViewController: NSViewController {
             ]),
             .init(title: "Organize", parts: [
                 .large(B(title: "Move to", symbol: "folder.badge.gearshape", color: gold, tip: "Move to another folder", action: #selector(moveTo(_:)), menu: true, on: free)),
-                .large(B(title: "Copy to", symbol: "folder.badge.person.crop", color: gold, tip: "Copy to another folder", action: #selector(copyTo(_:)), menu: true, on: free)),
+                .large(B(title: "Copy to", symbol: "folder.badge.person.crop", color: gold, tip: "Copy to another folder", action: #selector(copyTo(_:)), menu: true, on: { [unowned self] in !self.active.selection.isEmpty && self.active.canTake })),
                 .large(B(title: "Delete", symbol: "xmark", color: Theme.red, tip: "Move to Trash (⌘⌫)", action: #selector(deleteItems(_:)), on: free)),
                 .large(B(title: "Rename", symbol: "character.cursor.ibeam", color: blue, tip: "Rename", action: #selector(renameItem(_:)), on: free)),
                 .large(B(title: "Undo", symbol: "arrow.uturn.backward", color: blue, tip: "Undo the last move or rename (⌘Z)", action: #selector(undo(_:)), on: { [unowned self] in !Self.undoLog.isEmpty && !self.active.busy })),
@@ -171,7 +176,7 @@ public final class ExplorerViewController: NSViewController {
             .init(title: "New", parts: [
                 .large(B(title: "New folder", symbol: "folder.badge.plus", color: gold, tip: "New folder (⇧⌘N)", action: #selector(newFolder(_:)), on: idle)),
                 .small([B(title: "Text file", symbol: "doc.badge.plus", color: dim, tip: "New text document", action: #selector(newTextFile(_:)), on: idle),
-                        B(title: "Connect", symbol: "network", color: blue, tip: "Connect to a server or network share (⌘K)", action: #selector(connectToServer(_:)))]),
+                        B(title: "Connect", symbol: "network", color: blue, tip: "Servers and network shares (⌘K for a new one)", action: #selector(connectMenu(_:)), menu: true)]),
             ]),
             .init(title: "Open", parts: [
                 .large(B(title: "Properties", symbol: "info.circle", color: dim, tip: "Properties (⌘I)", action: #selector(properties(_:)))),
@@ -193,7 +198,7 @@ public final class ExplorerViewController: NSViewController {
             ]),
             .init(title: "Compress", parts: [
                 .large(B(title: "Zip", symbol: "doc.zipper", color: gold, tip: "Put into a zip file", action: #selector(zipItems(_:)), on: { [unowned self] in self.active.hasLocal && self.active.canWrite })),
-                .large(B(title: "Extract", symbol: "shippingbox", color: gold, tip: "Unpack into a new folder", action: #selector(unzipItems(_:)), on: { [unowned self] in !self.active.busy && !self.active.isRemote && !self.active.zips.isEmpty })),
+                .large(B(title: "Extract", symbol: "shippingbox", color: gold, tip: "Unpack into a new folder", action: #selector(unzipItems(_:)), on: { [unowned self] in self.active.canExtract })),
             ]),
         ]
         func view(_ l: Layout, _ title: String, _ symbol: String, _ a: Selector) -> Ribbon.Part {
@@ -387,6 +392,7 @@ public final class ExplorerViewController: NSViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(windowActive(_:)), name: NSWindow.didBecomeKeyNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(transfersChanged), name: Transfers.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(serverGone(_:)), name: Remote.changed, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(serversListed), name: Network.changed, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(serverFile(_:)), name: Checkout.sent, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(showKeyBar), name: FKeys.changed, object: nil)
         showLayout(); load(select: nil, keep: false)
@@ -395,6 +401,7 @@ public final class ExplorerViewController: NSViewController {
     private func wireTree() {
         tree.drops = self; tree.showHidden = showHidden
         tree.onOpen = { [unowned self] in self.active.open($0, focusList: false) }
+        tree.isOpen = { [unowned self] in self.active.folder.path == $0.path }
         tree.onEject = { [unowned self] in self.eject($0) }
         tree.onMenu = { [unowned self] in self.fillTreeMenu($0, $1) }
         tree.onNode = { [unowned self] in
@@ -461,7 +468,7 @@ public final class ExplorerViewController: NSViewController {
     }
     private func activeChanged() {
         guard isViewLoaded else { return }
-        markSide(); tree.reveal(active.folder); showTitle(); ribbon?.update()
+        markSide(); tree.reveal(Zip.outside(active.folder)); showTitle(); ribbon?.update()
         if QLPreviewPanel.sharedPreviewPanelExists(), let p = QLPreviewPanel.shared(), p.isVisible { p.updateController() }
     }
     private func markSide() { for v in both { v.stripe.isHidden = second == nil || !v.isActive } }
@@ -470,12 +477,15 @@ public final class ExplorerViewController: NSViewController {
         if lead == nil { tree.reloadPlaces() }
         if !Files.isFolder(folder) { open(FileManager.default.homeDirectoryForCurrentUser) } else if isComputer { reloadSoon() }
     }
-    @objc private func serverGone(_ note: Notification) { if let k = note.object as? String, Remote.split(folder)?.server.key == k { goHome(nil) } }
+    @objc private func serverGone(_ note: Notification) { if let k = note.object as? String, Remote.split(folder)?.server.key == k { goHome(nil) } else if isComputer { reloadSoon() } }
+    @objc private func serversListed() { if isComputer { reloadSoon() } }
     @objc private func serverFile(_ note: Notification) { if note.object as? String == folder.path { reloadSoon() } }
     @objc private func windowActive(_ note: Notification) { if note.object as? NSWindow === view.window { reloadSoon() } }
 
     // MARK: Going to folders
-    var selection: [FileItem] { table.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0] : nil } }
+    /// Without the servers that are not connected: there is nothing there yet to work with.
+    var selection: [FileItem] { isComputer ? picked.filter { place($0)?.address == nil } : picked }
+    var picked: [FileItem] { table.selectedRowIndexes.compactMap { items.indices.contains($0) ? items[$0] : nil } }
 
     func open(_ url: URL, select: [String]? = nil, focusList: Bool = true) {
         let url = Files.clean(url)
@@ -484,11 +494,11 @@ public final class ExplorerViewController: NSViewController {
     }
     private func show(_ url: URL, select: [String]? = nil, focusList: Bool = true) {
         let same = url.path == folder.path, wasComputer = isComputer
-        folder = url
+        folder = url; isZip = Zip.split(url) != nil
         if wasComputer != isComputer { showLayout() }
         if !same { clearSearch() } else if isSearching { search(after: 0) }
         if !isComputer { Self.recent.removeAll { $0.path == url.path }; Self.recent.insert(url, at: 0) }; Self.recent = Array(Self.recent.prefix(12))
-        defaults.set(url.path, forKey: "folder")
+        defaults.set(Zip.lasting(url).path, forKey: "folder")
         load(select: select, keep: same)
         if focusList { self.focusList() }
     }
@@ -499,6 +509,7 @@ public final class ExplorerViewController: NSViewController {
         let root = Place.root(of: folder, in: tree.places)
         if root.inComputer, root.url.path == folder.path { open(Files.computer, select: [root.title]); return }
         if isRemote, root.url.path == folder.path { open(Files.computer); return }
+        if let o = Zip.origin(folder), o.local.path == folder.path { open(Files.parent(o.origin), select: [o.origin.lastPathComponent]); return }
         if folder.path != "/" { open(Files.parent(folder), select: [folder.lastPathComponent]) }
     }
     @objc func goHome(_ sender: Any?) { open(FileManager.default.homeDirectoryForCurrentUser) }
@@ -533,14 +544,14 @@ public final class ExplorerViewController: NSViewController {
     /// Reads the folder in the background; `select` names what to select once it is there.
     private func load(select: [String]?, keep: Bool) {
         loadId += 1
-        let id = loadId, dir = folder; isLoading = !keep
+        let id = loadId, dir = folder, saved = defaults; isLoading = !keep
         if !keep { all = []; items = []; table.reloadData(); icons.reloadData(); page.reload(); message.isHidden = true; table.scroll(.zero) }
         showPlaceholder()
         showTitle()
         pathBar.show(dir, root: Place.root(of: dir, in: tree.places))
         watch(dir); update()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try Files.list(dir) }
+            let result = Result { try Files.isComputer(dir) ? Place.page(saved).map(\.item) : Files.list(dir) }
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, id == self.loadId else { return }
                 self.isLoading = false
@@ -550,7 +561,7 @@ public final class ExplorerViewController: NSViewController {
                 case .failure(let error): self.all = []; self.failedToRead = true; self.message.stringValue = Self.explain(error)
                 }
                 self.arrange(select: select)
-                if keep { self.tree.refresh(current: self.active.folder) } else if self.isActive, !(self.failedToRead && Remote.isRemote(dir)) { self.tree.reveal(dir) }
+                if keep { self.tree.refresh(current: Zip.outside(self.active.folder)) } else if self.isActive, !(self.failedToRead && Remote.isRemote(dir)) { self.tree.reveal(Zip.outside(dir)) }
             }
         }
     }
@@ -565,14 +576,14 @@ public final class ExplorerViewController: NSViewController {
         if let other = otherFolder {
             tabTitle = "\(short(folder))  |  \(short(other))"; tabIcon = Theme.symbol("rectangle.split.2x1", 13, Theme.blue)
         } else {
-            tabTitle = isComputer ? short(folder) : Remote.text(folder); tabIcon = root(folder).url.path == folder.path ? root(folder).icon : Theme.folder
+            tabTitle = isComputer ? short(folder) : Remote.text(folder); tabIcon = root(folder).url.path == folder.path ? root(folder).icon : Zip.split(folder)?.path == "" ? Place.zipIcon : Theme.folder
         }
         onTitle()
         guard isViewLoaded, let w = view.window else { return }
         w.title = "\(short(active.folder)) — Simple Explorer" + (Updater.version.isEmpty ? "" : " " + Updater.version)
     }
     func arrange(select: [String]? = nil) {
-        let paths = Set(select?.map { Files.child(folder, $0).path } ?? selection.map(\.url.path))
+        let paths = Set(select?.map { Files.child(folder, $0).path } ?? picked.map(\.url.path))
         if !isRemote { found = found?.filter { Operations.exists($0.url) } }
         table.tableColumn(withIdentifier: .init("where"))?.isHidden = found == nil
         let text = filter.stringValue.trimmingCharacters(in: .whitespaces)
@@ -619,7 +630,7 @@ public final class ExplorerViewController: NSViewController {
     private func search(after delay: TimeInterval) {
         guard !isComputer else { return }
         searchId += 1; searchTimer?.invalidate()
-        let id = searchId, dir = folder, narrow = self.narrow, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
+        let id = searchId, dir = folder, narrow = self.narrow, isZip = self.isZip, hidden = showHidden, text = filter.stringValue.trimmingCharacters(in: .whitespaces)
         searching = true; spinner.startAnimation(nil); update()
         searchTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -633,7 +644,7 @@ public final class ExplorerViewController: NSViewController {
                     }
                 }
                 func full() -> Bool { stop || hits.count >= 5000 }
-                if Remote.isRemote(dir) {
+                if Remote.isRemote(dir) || isZip {
                     Remote.search(dir, hidden: hidden, stop: full) { i in
                         if text.isEmpty || i.name.localizedStandardContains(text), narrow.matches(i) { hits.append(i) }
                         if Date().timeIntervalSince(shown) > 0.4 { shown = Date(); send(false) }
@@ -658,14 +669,14 @@ public final class ExplorerViewController: NSViewController {
     @objc func toggleHidden(_ sender: Any?) {
         let on = !showHidden
         for v in both { v.showHidden = on; if v.isViewLoaded { v.arrange() } }
-        tree.showHidden = on; tree.refresh(current: active.folder)
+        tree.showHidden = on; tree.refresh(current: Zip.outside(active.folder))
     }
 
     /// Follows changes that other apps make in the open folder.
     private func watch(_ dir: URL) {
         watcher?.cancel(); watcher = nil
         if Remote.isRemote(dir) { return }
-        let fd = Darwin.open(dir.path, O_EVTONLY)
+        let fd = Darwin.open(Zip.split(dir)?.archive.path ?? dir.path, O_EVTONLY)
         guard fd >= 0 else { return }
         let w = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete], queue: .main)
         w.setEventHandler { [weak self] in self?.reloadSoon() }
@@ -699,7 +710,7 @@ public final class ExplorerViewController: NSViewController {
     }
     /// The file as it can be shown on this Mac; from a server it is fetched first, unless it is large.
     func local(_ i: FileItem) -> URL? {
-        guard Remote.isRemote(i.url) else { return i.url }
+        guard Files.isAway(i.url) else { return i.url }
         if let u = Checkout.shared.ready(i) { return u }
         glance?.invalidate(); glance = nil
         guard !i.isFolder, let n = i.size, n < 30_000_000, !refused.contains(i.url.path) else { return nil }
@@ -720,6 +731,7 @@ public final class ExplorerViewController: NSViewController {
             let size = s.compactMap(\.size).reduce(0, &+)
             if size > 0 { text += "     " + Self.size(size) }
         }
+        if isZip { text += "     Zip file, read only" }
         if searching { text += "     Searching…" }
         if let w = Transfers.shared.words { text += "     " + w }
         if isLoading, let s = Remote.split(folder)?.server { text = Remote.isOpen(folder) ? "Reading…" : "Connecting to \(s.host)…" }
@@ -783,7 +795,7 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
         column?.identifier.rawValue == "name" ? items[row].name : nil
     }
 
-    func dragged(_ i: FileItem) -> NSPasteboardWriting { if Remote.isRemote(i.url) { return RemotePromise.make(i) }; return i.url as NSURL }
+    func dragged(_ i: FileItem) -> NSPasteboardWriting { if Files.isAway(i.url) { return RemotePromise.make(i) }; return i.url as NSURL }
     // Dragging out hands over real files, so Finder, Mail and other apps accept them.
     public func tableView(_ v: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         guard renaming == nil, !isComputer else { return nil }
@@ -791,7 +803,7 @@ extension ExplorerViewController: NSTableViewDataSource, NSTableViewDelegate {
     }
     public func tableView(_ v: NSTableView, draggingSession session: NSDraggingSession, endedAt point: NSPoint, operation: NSDragOperation) {
         // Dropped on the Trash in the Dock.
-        if operation == .delete { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
+        if operation == .delete, !isZip { trash(DragTypes.files(session.draggingPasteboard)) } else { reloadSoon() }
     }
     public func tableView(_ v: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation: NSTableView.DropOperation) -> NSDragOperation {
         let over = v.row(at: v.convert(info.draggingLocation, from: nil))
@@ -821,12 +833,12 @@ enum DragTypes {
 extension ExplorerViewController: DropHandler {
     /// Moves on the same disk and copies to another one. Option always copies, Command always moves.
     func dropOperation(_ info: NSDraggingInfo, to dir: URL) -> NSDragOperation {
-        guard !busy, !Files.isComputer(dir) else { return [] }
+        guard !busy, !Files.isComputer(dir), Zip.split(dir) == nil else { return [] }
         let files = DragTypes.files(info.draggingPasteboard), mask = info.draggingSourceOperationMask
         guard let first = files.first else { return DragTypes.promises(info.draggingPasteboard).isEmpty || !mask.contains(.copy) ? [] : .copy }
         if files.contains(where: { $0.path == dir.path || Place.contains($0, dir) }) { return [] }
         let here = files.allSatisfy { Files.parent($0).path == dir.path }
-        let canCopy = mask.contains(.copy), canMove = mask.contains(.move) || mask.contains(.generic)
+        let canCopy = mask.contains(.copy), canMove = (mask.contains(.move) || mask.contains(.generic)) && !files.contains(where: Zip.isInside)
         if canMove && (!canCopy || Files.sameVolume(first, dir)) { return here ? [] : .move }
         return canCopy ? .copy : []
     }

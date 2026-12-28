@@ -9,6 +9,8 @@ struct Place {
     /// Shown below This Mac, as Windows does with This PC. Cloud drives stand beside it.
     var inComputer = true
     var isDisk = false, isShare = false, canEject = false
+    /// Of a server that was used before and is not connected now.
+    var address: URL?
 
     var icon: NSImage? { Theme.symbol(symbol, 12, color, canvas: NSSize(width: 18, height: 16)) }
     func picture(_ side: CGFloat) -> NSImage? { Theme.symbol(symbol, side * 0.62, color, canvas: NSSize(width: side, height: side)) }
@@ -23,6 +25,8 @@ struct Place {
             used = 1 - Double(free) / Double(all)
             space = "\(ExplorerViewController.size(Int64(free))) free of \(ExplorerViewController.size(Int64(all)))"
         }
+        if let a = address { return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: nil, type: a == Self.other.address ? "Shared folder or SSH server" : a.absoluteString, space: a == Self.other.address ? "Shared folder or SSH" : "Not connected") }
+        if Remote.isRemote(url) { return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: nil, type: "SSH server", space: "Connected") }
         return FileItem(url: url, name: title, isFolder: true, isPackage: false, isLink: false, isHidden: false, size: nil, modified: isDisk ? nil : v?.contentModificationDate, type: type + (space.map { ", " + $0 } ?? ""), used: used, space: space)
     }
 
@@ -56,6 +60,24 @@ struct Place {
     }
     static func server(_ s: Server) -> Place { Place(title: s.key, url: Remote.url(s), symbol: "server.rack", color: Theme.blue, inComputer: false, isShare: true, canEject: true) }
 
+    /// One look for each kind of server, connected or not.
+    static func symbol(_ address: URL) -> String { Server(address) != nil ? "server.rack" : "externaldrive.connected.to.line.below.fill" }
+    static let other = Place(title: "Connect to server…", url: URL(fileURLWithPath: "/saved:new", isDirectory: false), symbol: "plus.circle", isShare: true, address: URL(string: "new:")!)
+    static let zipIcon = Theme.symbol("doc.zipper", 12, NSColor.pair(0xD9981A, 0xFFD86B), canvas: NSSize(width: 18, height: 16))
+    /// The servers used before, without those that are connected and so among `places` already.
+    static func saved(_ d: UserDefaults, _ places: [Place]) -> [Place] {
+        func share(_ u: URL) -> String { (u.host ?? "").lowercased() + "/" + (u.path.split(separator: "/").first?.lowercased() ?? "") }
+        let open = Set(Remote.servers), mounted = Set(places.filter { $0.isShare && $0.isDisk }.compactMap { Network.source(of: $0.url) }.map(share))
+        return Network.saved(d).filter { u in
+            if let s = Server(u) { return !open.contains(s) }
+            return !mounted.contains(share(u)) && !(share(u).hasSuffix("/") && mounted.contains { $0.hasPrefix(share(u)) })
+        }.map { u in
+            Place(title: Network.title(u), url: URL(fileURLWithPath: "/saved:" + u.absoluteString.replacingOccurrences(of: "/", with: "|"), isDirectory: false), symbol: symbol(u), color: Theme.dim, inComputer: false, isShare: true, address: u)
+        }
+    }
+    /// What the page of This Mac shows.
+    static func page(_ d: UserDefaults) -> [Place] { let here = all(); return here.filter { $0.inComputer || Remote.isRemote($0.url) } + saved(d, here) + [other] }
+
     /// "GoogleDrive-name@example.com" is shown as "Google Drive"; the account only where there are several.
     static func clouds(_ folders: [String]) -> [(folder: String, title: String)] {
         let known = ["GoogleDrive": "Google Drive", "ProtonDrive": "Proton Drive"]
@@ -70,6 +92,7 @@ struct Place {
     static func root(of url: URL, in places: [Place]) -> Place {
         if Files.isComputer(url) { return computer }
         if let s = Remote.split(url)?.server { return server(s) }
+        if let o = Zip.origin(url) { return Place(title: o.origin.lastPathComponent, url: o.local, symbol: "doc.zipper", color: NSColor.pair(0xD9981A, 0xFFD86B), inComputer: false) }
         return places.filter { contains($0.url, url) }.max { $0.url.path.count < $1.url.path.count }
             ?? Place(title: "/", url: URL(fileURLWithPath: "/"), symbol: "internaldrive.fill", color: Theme.dim, isDisk: true)
     }
@@ -107,7 +130,9 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     weak var drops: DropHandler?
     var showHidden = false
     private let defaults: UserDefaults
-    private(set) var places: [Place] = []
+    private(set) var places: [Place] = [], saved: [Place] = []
+    /// Whether this is the folder that the list shows.
+    var isOpen: (URL) -> Bool = { _ in true }
     private(set) var roots: [TreeNode] = []
     let computer = TreeNode(Place.computer.title, Files.computer, Place.computer.icon, .computer)
     let network = TreeNode("Network", "network", Theme.blue, .network)
@@ -142,7 +167,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private func quietly(_ body: () -> Void) { let was = quiet; quiet = true; body(); quiet = was }
 
     func reloadPlaces() {
-        places = Place.all()
+        places = Place.all(); saved = Place.saved(defaults, places)
         let old = Dictionary(tops.map { ($0.url.path, $0) }, uniquingKeysWith: { a, _ in a })
         let nodes = places.map { p -> (Place, TreeNode) in
             let n = old[p.url.path].flatMap { $0.title == p.title ? $0 : nil } ?? TreeNode(p.title, p.url, p.icon)
@@ -150,7 +175,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             return (p, n)
         }
         computer.children = nodes.filter(\.0.inComputer).map(\.1)
-        roots = [computer] + nodes.filter { !$0.0.inComputer }.map(\.1) + [network]
+        roots = [computer] + nodes.filter { !$0.0.inComputer }.map(\.1) + saved.map { TreeNode($0.title, $0.url, $0.icon, .saved($0.address!)) } + [network]
         fillNetwork()
         quietly { outline.reloadData() }
         if let shown = shown { reveal(shown, scroll: false) }
@@ -165,16 +190,20 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     private func fillNetwork() {
         let finder = ServerFinder.shared
         network.children = finder.servers.map { TreeNode($0.name, "desktopcomputer", Theme.blue, .server($0)) }
-            + Network.saved(defaults).map { TreeNode(Network.title($0), "externaldrive.connected.to.line.below", Theme.dim, .saved($0)) }
             + [TreeNode(finder.isLooking && finder.services.isEmpty ? "Searching…" : "Connect to server…", finder.isLooking && finder.services.isEmpty ? "magnifyingglass" : "plus", Theme.dim, .connect)]
     }
-    @objc private func networkChanged() { fillNetwork(); quietly { outline.reloadItem(network, reloadChildren: true) } }
+    @objc private func networkChanged() {
+        if Place.saved(defaults, places).map(\.address) != saved.map(\.address) { reloadPlaces(); return }
+        fillNetwork(); quietly { outline.reloadItem(network, reloadChildren: true) }
+    }
     func outlineViewItemWillExpand(_ note: Notification) {
         if (note.userInfo?["NSObject"] as? TreeNode)?.isNetwork == true { ServerFinder.shared.start(); fillNetwork() }
     }
     /// Network entries act on a click only: moving over them with the arrow keys must not connect.
     @objc private func clicked(_ sender: Any?) {
-        guard let n = outline.item(atRow: outline.clickedRow) as? TreeNode, !n.isFolder, !n.isComputer else { return }
+        guard let n = outline.item(atRow: outline.clickedRow) as? TreeNode, !n.isComputer else { return }
+        // Inside a zip file the folder that it is in stays marked, and a click on it leads out.
+        if n.isFolder { if !isOpen(n.url) { onOpen(n.url) }; return }
         if n.isNetwork { outline.isItemExpanded(n) ? outline.collapseItem(n) : outline.expandItem(n) } else { onNode(n) }
     }
     func outlineView(_ v: NSOutlineView, shouldSelectItem item: Any) -> Bool {

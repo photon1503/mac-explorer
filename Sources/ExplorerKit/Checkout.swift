@@ -63,6 +63,12 @@ final class Checkout {
                 // An app may still have the earlier copy open, and what it saves must not get lost.
                 if let e = all[key], e.isOpen { older.append(e) }
                 all[key] = Entry(i, local)
+                if Zip.isInside(i.url) {
+                    // What is saved there would not get into the zip file, so apps are told that it cannot be changed.
+                    var s = stat(); if !i.isPackage, stat(local.path, &s) == 0 { chmod(local.path, s.st_mode & 0o555) }
+                    all[key]?.stamp = Self.stamp(local)
+                    list.forEach { $0(.success(local)) }; return
+                }
                 // As for any download, so that macOS asks before it runs a program that comes from there.
                 let mark = "0082;\(String(Int(Date().timeIntervalSince1970), radix: 16));Simple Explorer;"; setxattr(local.path, "com.apple.quarantine", mark, mark.utf8.count, 0, 0)
             }
@@ -70,6 +76,7 @@ final class Checkout {
         }
         // Through the link: what counts is the file.
         func run(_ job: TransferJob) throws {
+            if Zip.isInside(i.url) { try Zip.copy(i.url, to: local, job: job, follow: true); return }
             let real = i.isLink ? Remote.url(Remote.split(i.url)!.server, try Remote.real(i.url)) : i.url
             try Remote.copy(real, to: local, job: job)
         }
@@ -161,7 +168,7 @@ final class RemotePromise: NSFilePromiseProvider {
             DispatchQueue.main.async {
                 let job = TransferJob("Copying “\(i.name)” to “\(url.deletingLastPathComponent().lastPathComponent)”", verb: "Copying", count: 1)
                 Transfers.shared.start(job, [i.url], { j in
-                    var out = Operations.Outcome(); do { try Remote.copy(i.url, to: Files.clean(url), job: j) } catch { out.error = error }; return out
+                    var out = Operations.Outcome(); do { try Copier.copy(i.url, to: Files.clean(url), job: j) } catch { out.error = error }; return out
                 }, done: { done($0.error) })
             }
         }

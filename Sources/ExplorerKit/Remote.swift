@@ -78,7 +78,10 @@ enum Remote {
     }
     static func url(_ s: Server, _ path: String = "/") -> URL { URL(fileURLWithPath: mark + s.key + (path == "/" ? "" : path), isDirectory: false) }
     /// As people write it: sftp://me@server/home/me
-    static func text(_ url: URL) -> String { isRemote(url) ? split(url).map { "sftp://" + $0.server.key + $0.path } ?? url.path : url.path }
+    static func text(_ url: URL) -> String {
+        if let o = Zip.origin(url) { return text(o.origin) + url.path.dropFirst(o.local.path.count) }
+        return isRemote(url) ? split(url).map { "sftp://" + $0.server.key + $0.path } ?? url.path : url.path
+    }
     static func sameServer(_ a: URL, _ b: URL) -> Bool { if let x = split(a)?.server, let y = split(b)?.server { return x == y }; return false }
 
     // MARK: Connections
@@ -199,7 +202,7 @@ enum Remote {
         var left = [dir]
         while !left.isEmpty, !stop() {
             let d = left.removeFirst()
-            for i in (try? list(d)) ?? [] where hidden || !i.isHidden { found(i); if i.isFolder, !i.isLink { left.append(i.url) } }
+            for i in (try? Files.list(d)) ?? [] where hidden || !i.isHidden { found(i); if i.isFolder, !i.isLink { left.append(i.url) } }
         }
     }
 
@@ -586,7 +589,7 @@ enum Kinds {
         names[e] = n; return n
     }
     static func icon(_ url: URL) -> NSImage {
-        guard Remote.isRemote(url) else { return NSWorkspace.shared.icon(forFile: url.path) }
+        guard Files.isAway(url) else { return NSWorkspace.shared.icon(forFile: url.path) }
         return NSWorkspace.shared.icon(for: UTType(filenameExtension: url.pathExtension) ?? .data)
     }
 }

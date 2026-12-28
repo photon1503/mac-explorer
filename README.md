@@ -29,6 +29,10 @@ What fills the disk:
 
 ![Map of the disk](docs/disk-map.png)
 
+Inside a zip file, without unpacking it:
+
+![Inside a zip file](docs/zip.png)
+
 ## Features
 
 - Tabs in the title bar, as in Windows 11, with the path of the folder
@@ -48,6 +52,8 @@ What fills the disk:
 - Search in the open folder and everything below it, also by kind, date and size
 - Folder sizes: what takes the space, as a list and as a map, and the largest files
 - Servers over SSH (SFTP): browse, copy, rename, delete and edit there as on your own disk
+- Servers and shares keep an icon in the folder tree and under This Mac, also when they are not connected: one click connects
+- Zip files open like folders: look inside, search, view files and copy them out without unpacking everything
 - View any file as text or bytes, however large, and edit text files
 - Compare two folders: marks what is new or different on each side
 - F1 to F12 do what you choose
@@ -81,7 +87,7 @@ your folders after an update. A copy that you build yourself opens directly, but
 
 ## Servers over SSH
 
-Press ⌘K and type `sftp://name@server`, or `name@server:/folder` as for `scp`. Hosts from your `~/.ssh/config` are in the list,
+Click **Connect to server…** under This Mac, or press ⌘K, choose SSH server and type `name@server`, `sftp://name@server`, or `name@server:/folder` as for `scp`. Hosts from your `~/.ssh/config` are in the list,
 and your keys, SSH agent and known hosts work as in Terminal, because the app uses the `ssh` of macOS. It asks before it trusts a new
 server, and keeps a password only if you tick the box for it, in your keychain.
 
@@ -89,6 +95,12 @@ server, and keeps a password only if you tick the box for it, in your keychain.
 - A file that you open from a server is sent back each time you save it. If someone changed it there meanwhile, the app asks first.
 - Servers have no Trash: there the app asks before it deletes for good.
 - The server must offer SFTP, as almost all SSH servers do. Old devices with `scp` alone do not work.
+
+## Zip files
+
+Double-click a zip file to look into it. Copy or drag out what you need, or choose **Extract** on the Share tab for everything.
+Zip files on servers and inside other zip files work too; those are copied to your Mac first. Nothing in a zip file can be changed, and
+files with a password or an unusual kind of compression are listed, but cannot be opened. To unpack with another app as before, use Open with.
 
 ## Building
 

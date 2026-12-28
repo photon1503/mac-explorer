@@ -287,6 +287,71 @@ final class OperationsTests: TempCase {
         put("a/bad.zip", "no zip"); XCTAssertNotNil(Operations.unzip([at("a/bad.zip")], in: at("a")).error)
         XCTAssertNil(Operations.link([at("a/one.txt")], in: at("b")).error); XCTAssertEqual(text("b/one - Shortcut.txt"), "ONE")
     }
+    /// Zip files as other programs write them.
+    private func python(_ code: String) throws { try Operations.run("/usr/bin/env", ["python3", "-c", "import zipfile, struct, os\nfrom zipfile import *\n" + code], in: dir) }
+    func testZipContents() throws {
+        put("z/sub/a.txt", String(repeating: "abc ", count: 100_000)); put("z/ä.txt", "umlaut"); put("z/run.sh", "#!/bin/sh"); chmod(at("z/run.sh").path, 0o755); put("z/empty", "")
+        try FileManager.default.createSymbolicLink(atPath: at("z/link").path, withDestinationPath: "sub/a.txt")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: at("z/run.sh").path)
+        try Operations.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "z", "ditto.zip"], in: dir); XCTAssertNil(Operations.zip([at("z")], in: dir).error)
+        for n in ["ditto.zip", "z.zip"] {
+            let all = try Files.list(at(n + "/z")); XCTAssertEqual(Set(all.map(\.name)), ["sub", "ä.txt", "run.sh", "empty", "link"], n)
+            XCTAssertEqual(all.first { $0.name == "run.sh" }?.modified?.timeIntervalSince1970 ?? 0, 1_700_000_000, accuracy: 2, n)
+            XCTAssertEqual(Sizes.total(at(n + "/z")).bytes, Int64(400_000 + 6 + 9 + 9)); XCTAssertEqual(Sizes.total(at(n + "/z")).files, 5)
+            let out = Operations.transfer([at(n + "/z")], to: at("b"), move: false, clash: { _, _ in (.replace, false) }); XCTAssertNil(out.error, n)
+            try Operations.run("/usr/bin/diff", ["-r", "z", "b/z"], in: dir); XCTAssertTrue(FileManager.default.isExecutableFile(atPath: at("b/z/run.sh").path)); XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: at("b/z/link").path), "sub/a.txt")
+            try FileManager.default.removeItem(at: at("b/z"))
+            try Zip.copy(at(n + "/z/link"), to: at("followed"), job: TransferJob(), follow: true); XCTAssertEqual(text("followed")?.count, 400_000); try FileManager.default.removeItem(at: at("followed"))
+        }
+        XCTAssertNotNil(Operations.transfer([at("a/one.txt")], to: at("z.zip/z"), move: false, clash: { _, _ in (.replace, false) }).error); XCTAssertNotNil(Operations.transfer([at("z.zip/z/ä.txt")], to: at("b"), move: true, clash: { _, _ in (.replace, false) }).error); XCTAssertFalse(Operations.exists(at("b/ä.txt")))
+        // A folder may be called like a zip, too.
+        put("folder.zip/x.txt", "plain"); XCTAssertNil(Zip.split(at("folder.zip/x.txt"))); XCTAssertEqual(try Files.list(at("folder.zip")).map(\.name), ["x.txt"])
+        // What came from the internet stays marked.
+        let mark = "0083;1;Test;"; setxattr(at("z.zip").path, "com.apple.quarantine", mark, mark.utf8.count, 0, 0); try Copier.copy(at("z.zip/z"), to: at("marked"), job: TransferJob())
+        XCTAssertGreaterThan(getxattr(at("marked/run.sh").path, "com.apple.quarantine", nil, 0, 0, 0), 0)
+    }
+    func testOddZips() throws {
+        try python("""
+        z = ZipFile('big.zip', 'w', ZIP_DEFLATED)
+        with z.open('big/one.txt', 'w', force_zip64=True) as f: f.write(b'one' * 1000)
+        for i in range(70000): z.writestr('many/%d.txt' % i, 'x')
+        z.close()
+        z = ZipFile('odd.zip', 'w'); z.writestr('../../up.txt', 'up'); z.writestr('/abs/x.txt', 'abs'); z.writestr('win\\\\dir\\\\y.txt', 'win'); z.writestr('A.txt', 'big'); z.writestr('a.txt', 'small'); z.close()
+        z = ZipFile('packed.zip', 'w', ZIP_BZIP2); z.writestr('b.txt', 'bz' * 100); z.close()
+        d = open('odd.zip', 'rb').read(); open('program.zip', 'wb').write(b'#!/bin/sh program' * 50 + d)
+        z = ZipFile('hurt.zip', 'w', ZIP_DEFLATED); z.writestr('h.txt', os.urandom(5000)); z.close(); d = bytearray(open('hurt.zip', 'rb').read()); d[2000] ^= 255; open('hurt.zip', 'wb').write(d)
+        z = ZipFile('liar.zip', 'w', ZIP_DEFLATED); z.writestr('l.txt', b'0' * 1000000); z.close(); d = bytearray(open('liar.zip', 'rb').read()); i = d.rfind(b'PK\\x01\\x02'); d[i+24:i+28] = struct.pack('<I', 10); open('liar.zip', 'wb').write(d)
+        z = ZipFile('old.zip', 'w'); z.writestr('XX.txt', 'dos'); z.close(); d = open('old.zip', 'rb').read().replace(b'XX.txt', b'\\x84\\x94.txt'); open('old.zip', 'wb').write(d)
+        d = bytearray(open('packed.zip', 'rb').read()); i = d.rfind(b'PK\\x01\\x02'); d[i+8] |= 1; open('locked.zip', 'wb').write(d)
+        open('short.zip', 'wb').write(open('big.zip', 'rb').read()[:-30000]); open('none.zip', 'wb').close()
+        """.replacingOccurrences(of: "\\\\", with: "\\"))
+        let t = Date(); XCTAssertEqual(try Files.list(at("big.zip/many")).count, 70_000); print("REAL zip with 70000 files listed in", Date().timeIntervalSince(t))
+        try Copier.copy(at("big.zip/big/one.txt"), to: at("one"), job: TransferJob()); XCTAssertEqual(text("one")?.count, 3000)
+        for z in ["odd.zip", "program.zip"] {
+            XCTAssertEqual(Set(try Files.list(at(z)).map(\.name)), ["up.txt", "abs", "win", "A.txt", "a.txt"], z); try Copier.copy(at(z + "/win/dir/y.txt"), to: at("y-" + z), job: TransferJob()); XCTAssertEqual(text("y-" + z), "win")
+        }
+        XCTAssertEqual(try Files.list(at("old.zip")).map(\.name), ["äö.txt"])
+        for (z, n, word) in [("packed", "b.txt", "packed in a way"), ("hurt", "h.txt", "damaged"), ("liar", "l.txt", "damaged"), ("locked", "b.txt", "password")] {
+            XCTAssertThrowsError(try Copier.copy(at("\(z).zip/\(n)"), to: at("out-" + z), job: TransferJob()), z) { XCTAssertTrue($0.localizedDescription.contains(word), $0.localizedDescription) }
+            XCTAssertFalse(Operations.exists(at("out-" + z)), "nothing half stays: " + z)
+        }
+        for z in ["short.zip", "none.zip"] { XCTAssertThrowsError(try Files.list(at(z)), z) }
+        // Any byte may be wrong; that must never crash.
+        let whole = [UInt8](try Data(contentsOf: at("odd.zip")))
+        for i in 0..<600 { var b = whole; for k in 0..<3 { b[(i * 7919 + k * 104_729) % b.count] = UInt8(truncatingIfNeeded: i &* 31 &+ k) }; try Data(b).write(to: at("fuzz.zip")); if let l = try? Files.list(at("fuzz.zip")) { for f in l { try? Copier.copy(f.url, to: at("fuzz-out"), job: TransferJob()); try? FileManager.default.removeItem(at: at("fuzz-out")) } } }
+    }
+    func testZipIsFast() throws {
+        FileManager.default.createFile(atPath: at("large").path, contents: nil); let f = try FileHandle(forWritingTo: at("large")); var x: UInt64 = 88172645463325252
+        for _ in 0..<40 { var d = [UInt64](); d.reserveCapacity(1 << 20); while d.count < 1 << 20 { x ^= x << 13; x ^= x >> 7; x ^= x << 17; d.append(x & 0x0F0F_0F0F_0F0F_0F0F) }; try f.write(contentsOf: d.withUnsafeBytes { Data($0) }) }
+        try f.close(); try Operations.run("/usr/bin/zip", ["-q1", "large.zip", "large"], in: dir)
+        var t = Date(); try Copier.copy(at("large.zip/large"), to: at("mine"), job: TransferJob()); print("REAL 335 MB out of a zip in", Date().timeIntervalSince(t))
+        t = Date(); try Operations.run("/usr/bin/ditto", ["-x", "-k", "large.zip", "theirs"], in: dir); print("REAL the same with ditto in", Date().timeIntervalSince(t)); try Operations.run("/usr/bin/cmp", ["mine", "large"], in: dir)
+        let job = TransferJob(); job.onProgress = { job.cancel() }; XCTAssertThrowsError(try Copier.copy(at("large.zip/large"), to: at("stopped"), job: job)); XCTAssertFalse(Operations.exists(at("stopped")))
+    }
+    func testAddressesForEachKind() {
+        XCTAssertEqual(Network.typed("nas/music", ssh: false), "smb://nas/music"); XCTAssertEqual(Network.typed("me@nas/music", ssh: false), "smb://me@nas/music"); XCTAssertEqual(Network.typed("\\\\nas\\music", ssh: false), "\\\\nas\\music")
+        for (t, u) in [("nas", "sftp://nas"), ("nas:/www", "sftp://nas/www"), ("nas:2222", "sftp://nas:2222"), ("me@nas:/www", "sftp://me@nas/www"), ("smb://nas/x", "smb://nas/x")] { XCTAssertEqual(Network.address(Network.typed(t, ssh: true), bare: true)?.absoluteString, u) }
+    }
     func testLinksStayLinks() throws {
         try FileManager.default.createSymbolicLink(at: at("a/link"), withDestinationURL: at("b"))
         XCTAssertNil(go(["a/link"], "b").error)

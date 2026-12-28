@@ -22,7 +22,7 @@ enum Operations {
     static func exists(_ url: URL) -> Bool {
         if Remote.isRemote(url) { return (try? Remote.attributes(url)) != nil }
         var info = stat()
-        return lstat(url.path, &info) == 0
+        return lstat(url.path, &info) == 0 || Zip.isInside(url) && Zip.entry(url) != nil
     }
 
     /// As `exists`, but a lost connection is an error and not a no.
@@ -45,7 +45,7 @@ enum Operations {
         return x.st_dev == y.st_dev && x.st_ino == y.st_ino
     }
 
-    static func isRealFolder(_ url: URL) -> Bool { Remote.isRemote(url) ? (try? Remote.attributes(url))?.isFolder ?? false : info(url).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false }
+    static func isRealFolder(_ url: URL) -> Bool { Remote.isRemote(url) ? (try? Remote.attributes(url))?.isFolder ?? false : info(url).map { $0.st_mode & S_IFMT == S_IFDIR } ?? (Zip.isInside(url) && Zip.entry(url)?.isFolder == true) }
 
     /// Whether `url` is `folder` or lies somewhere below it, with links resolved.
     static func isInside(_ url: URL, _ folder: URL) -> Bool {
@@ -86,6 +86,8 @@ enum Operations {
                          clash: (_ name: String, _ more: Bool) -> (Clash, all: Bool)) -> Outcome {
         var out = Outcome(), rule: Clash?
         do {
+            if Zip.split(dest) != nil { throw OperationError("Nothing can be put into a zip file that is already there. Extract it first.") }
+            if move, sources.contains(where: Zip.isInside) { throw OperationError("Files can only be copied out of a zip file, not moved.") }
             for (i, src) in sources.enumerated() {
                 var name = src.lastPathComponent, old: URL?
                 try job.check(); job.begin(i + 1, name)

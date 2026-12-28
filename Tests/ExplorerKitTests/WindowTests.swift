@@ -102,7 +102,7 @@ final class WindowTests: WindowCase {
         XCTAssertEqual(window.title, "This Mac — Simple Explorer"); XCTAssertTrue(vc.tree.outline.item(atRow: vc.tree.outline.selectedRow) as? TreeNode === vc.tree.computer)
         let disk = try XCTUnwrap(vc.items.firstIndex { $0.url.path == "/" }); XCTAssertTrue(vc.items[disk].type.contains("free of"), vc.items[disk].type)
         XCTAssertEqual(vc.page.groups.first?.title, "Folders"); XCTAssertEqual(vc.page.groups.flatMap(\.rows).sorted(), Array(vc.items.indices)); XCTAssertTrue(window.firstResponder === vc.page.grid)
-        XCTAssertEqual(vc.page.groups.last?.title, "Devices and drives"); let tile = try XCTUnwrap(vc.page.path(disk))
+        XCTAssertEqual(vc.page.groups.map(\.title), ["Folders", "Devices and drives", "Network locations"]); let tile = try XCTUnwrap(vc.page.path(disk))
         vc.page.grid.selectionIndexPaths = [tile]; vc.iconsPicked(); XCTAssertEqual(vc.selection.map(\.url.path), ["/"]); XCTAssertNotNil(vc.selection[0].used)
         // Nothing here may touch the places themselves.
         vc.table.selectRowIndexes([0], byExtendingSelection: false); let first = vc.items[0].url
@@ -220,13 +220,58 @@ final class WindowTests: WindowCase {
         vc.connectToServer(nil); wait { self.vc.folder.path == self.at("Downloads").path }
         XCTAssertEqual(asked.map(\.absoluteString), ["smb://me:secret@saturn/data"])
         XCTAssertEqual(vc.defaults.stringArray(forKey: "servers"), ["smb://me@saturn/data"], "no password is kept")
+        Network.save(URL(string: "sftp://me@web.example.com/www")!, vc.defaults); settle(0.3)
         let net = vc.tree.network; vc.tree.outline.expandItem(net); settle(1)
-        let saved = try XCTUnwrap(net.children?.first { $0.title == "data on saturn" })
+        let saved = try XCTUnwrap(vc.tree.roots.first { $0.title == "data on saturn" }, "a server keeps its icon"); XCTAssertNotNil(saved.icon); XCTAssertTrue(vc.tree.roots.contains { $0.title == "www on web.example.com" })
         let menu = NSMenu(); vc.fillTreeMenu(menu, saved); XCTAssertEqual(menu.items.map(\.title), ["Connect", "Remove from List"])
         vc.tree.outline.scrollRowToVisible(vc.tree.outline.row(forItem: net.children!.last!)); settle(0.2); picture("network")
         vc.mount = { _ in .failed(OperationError("no")) }; vc.typed("\\\\saturn\\data"); wait { self.asked.count == 1 }
         vc.mount = { _ in .cancelled }; vc.connect(URL(string: "smb://x/y")!); settle(); XCTAssertEqual(self.asked.count, 1); XCTAssertNil(vc.note)
         Network.forget(URL(string: "smb://me@saturn/data")!, vc.defaults); XCTAssertFalse(net.children!.contains { $0.title == "data on saturn" })
+    }
+    func testServersOnThisMac() throws {
+        var went: [URL] = []; vc.mount = { went.append($0); return .cancelled }
+        Network.save(URL(string: "sftp://me@web.example.com")!, vc.defaults); Network.save(URL(string: "smb://saturn/data")!, vc.defaults)
+        vc.open(Files.computer); wait { self.vc.items.contains { $0.name == "data on saturn" } }; settle(); picture("this-mac-servers")
+        window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("this-mac-servers-dark"); window.appearance = NSAppearance(named: .aqua)
+        XCTAssertEqual(vc.page.groups.last?.rows.map { vc.items[$0].name }, ["data on saturn", "web.example.com", "Connect to server…"])
+        // One click marks, but there is nothing yet to work with.
+        let i = try XCTUnwrap(vc.items.firstIndex { $0.name == "data on saturn" }); vc.table.selectRowIndexes([i], byExtendingSelection: false); XCTAssertTrue(vc.selection.isEmpty); XCTAssertEqual(vc.picked.count, 1)
+        let menu = NSMenu(); vc.menuNeedsUpdate(vc.table.menu!); vc.table.menu!.items.forEach { i in vc.table.menu!.removeItem(i); menu.addItem(i) }; XCTAssertEqual(menu.items.map(\.title), ["Connect", "Remove from List"])
+        vc.openSelection(nil); wait { went.count == 1 }; XCTAssertEqual(went.first?.absoluteString, "smb://saturn/data"); XCTAssertTrue(vc.isComputer)
+        var asks = 0; vc.askAddress = { _ in asks += 1; return nil }; vc.openRow(vc.items.count - 1); XCTAssertEqual(asks, 1)
+        XCTAssertEqual(vc.serverMenu().items.filter { !$0.isSeparatorItem }.map(\.title).first, "data on saturn"); XCTAssertEqual(vc.serverMenu().items.last?.title, "Other Server…")
+        vc.forgetItem(menu.items[1]); wait { !self.vc.items.contains { $0.name == "data on saturn" } }; XCTAssertFalse(vc.tree.roots.contains { $0.title == "data on saturn" })
+        let form = AddressForm(["sftp://nas"]); XCTAssertEqual(form.kind.selectedSegment, 1); form.box.stringValue = "nas:/music"; XCTAssertEqual(form.address, "sftp://nas/music")
+    }
+    func testLookIntoAZip() throws {
+        put("Documents/pack/Letters/deep/a.txt", "inside"); put("Documents/pack/Größe.txt", "umlaut"); put("Documents/pack/photo.jpg", String(repeating: "p", count: 300_000)); put("Documents/pack/inner/x.txt", "nested")
+        XCTAssertNil(Operations.zip([at("Documents/pack/inner")], in: at("Documents/pack")).error); XCTAssertNil(Operations.zip([at("Documents/pack")], in: at("Documents")).error)
+        vc.refresh(nil); wait { self.vc.items.contains { $0.name == "pack.zip" } }; select("pack.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["pack"] }
+        XCTAssertTrue(vc.isZip); XCTAssertEqual(vc.pathBar.crumbs.last?.title, "pack.zip"); vc.openRow(0); wait { self.vc.items.count == 5 }; settle()
+        XCTAssertEqual(vc.items.map(\.name), ["inner", "Letters", "Größe.txt", "inner.zip", "photo.jpg"]); select("Größe.txt"); settle(); picture("zip")
+        window.appearance = NSAppearance(named: .darkAqua); settle(0.2); picture("zip-dark"); window.appearance = NSAppearance(named: .aqua)
+        XCTAssertTrue(vc.status.stringValue.contains("read only"), vc.status.stringValue); XCTAssertEqual(vc.selection.first?.size, 6)
+        // Nothing in there can be changed.
+        XCTAssertFalse(vc.canWrite); XCTAssertFalse(vc.canPaste); vc.deleteItems(nil); vc.renameItem(nil); vc.cut(nil); vc.newFolder(nil); settle(0.2); XCTAssertEqual(asked, []); XCTAssertNil(ExplorerViewController.cut)
+        XCTAssertEqual(vc.dropOperation(FakeDrag([at("Downloads/a.txt")], .every), to: vc.folder), []); XCTAssertEqual(vc.dropOperation(FakeDrag([vc.items[2].url], .every), to: at("Downloads")), .copy)
+        // Viewed and previewed from a copy that says it cannot be changed.
+        vc.viewFile(nil); wait { !FileWindow.all.isEmpty }; let f = try XCTUnwrap(FileWindow.all.first); XCTAssertEqual(f.text.string, "umlaut"); XCTAssertFalse(f.canEdit); XCTAssertFalse(FileManager.default.isWritableFile(atPath: f.url.path)); f.window.close()
+        // Copied out through the clipboard, a folder and a file.
+        select("Letters", "photo.jpg"); vc.copy(nil); let zip = vc.folder; vc.open(at("Downloads")); wait { self.vc.items.count == 1 }; XCTAssertTrue(vc.canPaste); vc.paste(nil); wait { self.text("Downloads/Letters/deep/a.txt") == "inside" && self.vc.items.count == 3 }
+        XCTAssertEqual(try Data(contentsOf: at("Downloads/photo.jpg")).count, 300_000); XCTAssertTrue(FileManager.default.isWritableFile(atPath: at("Downloads/photo.jpg").path))
+        // Search goes through all folders.
+        vc.open(zip); wait { self.vc.items.count == 5 }; vc.filter.stringValue = "a.txt"; vc.filterChanged(nil); wait { self.vc.items.map(\.name) == ["a.txt"] && !self.vc.searching }; vc.clearSearch(); vc.arrange()
+        // A zip in the zip, and the way back.
+        select("inner.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["inner"] && self.vc.tabTitle.hasSuffix("pack.zip/pack/inner.zip") }; XCTAssertEqual(vc.pathBar.crumbs.map(\.title), ["inner.zip"]); XCTAssertEqual(Zip.lasting(vc.folder).path, at("Documents").path)
+        vc.goUp(nil); wait { self.vc.selection.first?.name == "inner.zip" }; XCTAssertEqual(vc.folder.path, zip.path)
+        // The tree still marks the folder that the zip is in, and a click there leads out.
+        wait { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.at("Documents").path }; XCTAssertFalse(vc.tree.isOpen(at("Documents")))
+        vc.goUp(nil); vc.goUp(nil); wait { self.vc.selection.first?.name == "pack.zip" }; XCTAssertFalse(vc.isZip); vc.typed(zip.path + "/photo.jpg"); wait { self.vc.selection.first?.name == "photo.jpg" }
+        // All of it, beside the zip.
+        vc.unzipItems(nil); wait { self.vc.folder.path == self.at("Documents/pack (2)").path || self.vc.folder.lastPathComponent.hasPrefix("pack") && !self.vc.isZip }; XCTAssertEqual(text("Documents/\(vc.folder.lastPathComponent)/pack/Letters/deep/a.txt"), "inside")
+        put("Documents/not.zip", "just text"); vc.open(at("Documents/not.zip")); settle(); XCTAssertTrue(vc.items.isEmpty)
+        XCTAssertEqual(SavedWindow(tabs: [zip.path], current: 0, frame: "").folders.urls.map(\.path), [zip.path])
     }
     func testDeleteWithoutTrash() {
         vc.moveToTrash = { _ in throw NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError) }

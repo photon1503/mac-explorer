@@ -1,10 +1,7 @@
 **New**
-- **Servers over SSH (SFTP):** press ⌘K and type `sftp://name@server` or `name@server:/folder`. Browse, copy, drag, rename, search, delete and edit there as on your own disk. Your keys, `~/.ssh/config` and known hosts just work. Copying goes on after a lost connection
-- **Map of the disk:** Folder sizes now also draws what fills the space, lists the largest files, reads faster, and can delete to the Trash
-- **View any file (F3)** as text or bytes, even logs of many gigabytes
-- **Edit text files (F4)**, also on servers. Encoding, line ends and permissions stay as they were
-- **Function keys as you like:** Simple Explorer > Function Keys…, with ready sets for Windows Explorer and the old Commanders, and a bar at the bottom if you want one
-- **Compare two folders:** View > Compare sides marks what is new or different on each side
+- **Look into zip files** without unpacking them: double-click one and it opens like a folder. View files, search, and copy or drag out just what you need. Extract unpacks everything. Works for zip files on servers, too
+- **Icons for your servers:** network shares and SSH servers that you used stay in the folder tree and under This Mac. One click connects again
+- **Connect to server…** is now a tile under This Mac, the Connect button has a menu with your servers, and you choose between shared folder and SSH instead of typing `smb://` or `sftp://`
 
 **Update:** choose Simple Explorer > Check for Updates…
 
