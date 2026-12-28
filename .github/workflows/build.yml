@@ -121,6 +121,9 @@ jobs:
           drag $((x+150)) $((y+18)) $((x+330)) $((y+300)) out; names tab-out 'demo*Letters*'
           at=$(say 'get position of window 1'); nx=${at%%,*}; ny=${at##*, }; drag $((nx+150)) $((ny+18)) $((x+420)) $((y+18)) back; names tab-back 'demo*'; [[ "$got" != *Letters* ]] || { echo "error: still two windows"; exit 1; }
           drag $((x+420)) $((y+18)) $((x+150)) $((y+18)) along; names tab-along 'demo*'; say "click at {$((x+420)), $((y+18))}" >/dev/null; names tab-second 'Letters*'; say "click at {$((x+150)), $((y+18))}" >/dev/null; names tab-first 'demo*'
+          [ "$(say 'get position of window 1')" = "$x, $y" ] || { echo "error: the window moved with the tab: $x, $y, now $(say 'get position of window 1')"; exit 1; }
+          drag $((x+660)) $((y+18)) $((x+690)) $((y+58)) empty; sleep 1; echo "REAL window by its title bar: $x, $y to $(say 'get position of window 1')"; [ "$(say 'get position of window 1')" != "$x, $y" ] || { echo "error: the window does not move"; exit 1; }
+          say "set position of window 1 to {$x, $y}"; sleep 1
           say 'key code 125'; say 'key code 125'; say 'key code 49'; sleep 2; names space 'Quick Look*'
           say 'key code 49'; names space-again 'demo*'
           say 'keystroke "d" using {command down, shift down}'; sleep 1; say 'key code 125'; say 'key code 36'; names two-folders 'Letters*'

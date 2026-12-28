@@ -221,6 +221,15 @@ final class TabStrip: NSView {
         p.curve(to: NSPoint(x: t.maxX + r, y: y), controlPoint1: NSPoint(x: t.maxX, y: y - r / 2), controlPoint2: NSPoint(x: t.maxX + r / 2, y: y))
         p.close(); Theme.window.setFill(); p.fill()
     }
+    // macOS takes the whole row for the title bar and would move the window along with a tab.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas(); trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+    private func over(_ e: NSEvent) { let p = convert(e.locationInWindow, from: nil); window?.isMovable = !tabs.contains { $0.frame.contains(p) } }
+    override func mouseEntered(with e: NSEvent) { over(e) }
+    override func mouseMoved(with e: NSEvent) { over(e) }
+    override func mouseExited(with e: NSEvent) { window?.isMovable = true }
     // The empty part moves the window, as any title bar.
     override func mouseDown(with e: NSEvent) { if e.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: e) } }
 }
@@ -285,7 +294,7 @@ final class TabView: NSView, Hovers {
     static var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     private var from = NSPoint.zero, windowFrom = NSPoint.zero, ghost: NSPanel?, target: TabsController?, moves = false
     override func mouseDown(with e: NSEvent) {
-        drop(); moves = false; from = window?.convertPoint(toScreen: e.locationInWindow) ?? .zero; windowFrom = window?.frame.origin ?? .zero
+        window?.isMovable = false; drop(); moves = false; from = window?.convertPoint(toScreen: e.locationInWindow) ?? .zero; windowFrom = window?.frame.origin ?? .zero
         strip.owner?.select(vc)
     }
     /// Along the row a tab changes places. Away from it, it becomes a window, or goes to another one.
