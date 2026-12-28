@@ -78,7 +78,7 @@ final class AstroTests: TempCase {
     }
     func testLargeImageIsFast() throws {
         #if DEBUG
-        throw XCTSkip("Only the real app tells how fast it is; see build.yml")
+        throw XCTSkip("Only an optimised build tells how fast it is: swift test -c release -Xswiftc -enable-testing --filter AstroTests")
         #else
         // As from a camera with 26 megapixels.
         var d = Sky.fits(6248 / 8, 4176 / 8, colours: false, seed: 9, []); let small = d.dropFirst(2880).prefix(781 * 522 * 2), head = String(decoding: d.prefix(2880), as: UTF8.self).replacingOccurrences(of: "= 781 ", with: "= 6248").replacingOccurrences(of: "= 522 ", with: "= 4176")

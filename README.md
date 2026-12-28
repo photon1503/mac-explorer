@@ -75,7 +75,7 @@ FITS and XISF images with their headers as columns:
 ## Download
 
 Get [SimpleExplorer.zip](https://github.com/photon1503/mac-explorer/releases/latest/download/SimpleExplorer.zip),
-unzip it and move Simple Explorer to Applications. It runs on Apple and Intel Macs.
+unzip it and move Simple Explorer to Applications. It needs a Mac with Apple silicon (M1 or later). For an Intel Mac, build it yourself with `./build.sh --universal`.
 
 ### "Simple Explorer" not opened
 
@@ -138,7 +138,7 @@ With Xcode or Apple's Command Line Tools (`xcode-select --install`):
 
 This makes `build/Simple Explorer.app`. Move it to Applications.
 
-GitHub Actions also builds the app and runs the tests on every push.
+GitHub Actions runs the tests on every push to a branch. With `[full]` in the commit message it also builds the app, presses real keys in it and takes the README pictures, as for a release.
 
 ## Releasing
 

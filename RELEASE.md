@@ -10,6 +10,9 @@
 **Fixed**
 - The folder tree could be missing in a tab until the window changed its size
 
+**Changed**
+- Needs a Mac with Apple silicon (M1 or later). **On an Intel Mac, stay with 1.6:** this version does not start there
+
 **Update:** choose Simple Explorer > Check for Updates…
 
 **Install:** download `SimpleExplorer.zip`, unzip it and move Simple Explorer to Applications. macOS blocks a download the first time: click **Done**, then System Settings > Privacy & Security > **Open Anyway** (German: **Fertig**, then **Dennoch öffnen**).

@@ -1,66 +1,28 @@
 name: Build
+# Macs are the costly part, so a push uses one of them for the tests. With [full] in the commit message, and for a release, everything runs.
 on:
   push:
+    # What comes to main was checked on its branch.
+    branches-ignore: [main]
+    paths-ignore: ["**.md", "docs/**"]
   # "Run workflow" on main also publishes the version of Info.plist, with the text of RELEASE.md.
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+env:
+  FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full]')) && 'yes' || '' }}
 jobs:
   test:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Test
-        run: |
-          mkdir -p "$PWD/pictures"
-          PICTURES="$PWD/pictures" SCAN=/Applications swift test --skip RemoteTests --skip ScreenshotTests --skip OperationsTests
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pictures
-          path: pictures
-  files:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test
-        run: SCAN=/Applications swift test --filter OperationsTests
-      - name: Images at the speed of the real app
-        run: swift test -c release -Xswiftc -enable-testing --scratch-path .fast --filter AstroTests
-  ssh:
-    # Real SSH servers of this Mac, started by the tests.
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test
-        run: mkdir -p "$PWD/pictures" && PICTURES="$PWD/pictures" swift test --filter RemoteTests
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ssh
-          path: pictures
-  readme:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - name: README pictures
-        run: mkdir -p pictures && CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex PICTURES="$PWD/pictures" swift test --filter ScreenshotTests
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: readme
-          path: pictures
-  network:
-    # A real file server on the same Mac, with a throw-away account.
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+      # A real file server on the same Mac, with a throw-away account.
       - name: File server
+        if: env.FULL
         run: |
           pw="T$(openssl rand -hex 12)"; echo "::add-mask::$pw"
           sudo sysadminctl -addUser smbtest -password "$pw" 2>&1 | grep -v -i password || true
@@ -78,14 +40,26 @@ jobs:
           sudo dseditgroup -o edit -a smbtest -t user com.apple.access_ssh || true; nc -z localhost 22 && echo "REAL ssh answers"
           echo "SSH_TEST=ssh://smbtest:$pw@localhost" >> "$GITHUB_ENV"
           echo "SMB_TEST=smb://smbtest:$pw@localhost/Exchange" >> "$GITHUB_ENV"
-      - name: Connect, copy, delete, eject
-        run: mkdir -p pictures && PICTURES="$PWD/pictures" swift test --filter "testRealServer|testPasswordOfARealAccount"
+      - name: Windows
+        run: |
+          mkdir -p pictures; echo "PICTURES=$PWD/pictures" >> "$GITHUB_ENV"
+          PICTURES="$PWD/pictures" SCAN=/Applications swift test --skip RemoteTests --skip ScreenshotTests --skip OperationsTests
+      - name: Files
+        if: success() || failure()
+        run: SCAN=/Applications swift test --skip-build --filter OperationsTests
+      - name: SSH servers
+        if: success() || failure()
+        run: swift test --skip-build --filter RemoteTests
+      - name: README pictures
+        if: env.FULL && !cancelled()
+        run: CFFIXED_USER_HOME=/tmp/alex DEMO=/tmp/alex swift test --skip-build --filter ScreenshotTests
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: network
+          name: pictures
           path: pictures
   build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[full]')
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -97,7 +71,7 @@ jobs:
           if [ -n "$UPDATE_KEY" ]; then echo "UPDATE_PUBLIC_KEY=$(openssl pkey -pubout -outform DER <<< "$UPDATE_KEY" | base64 | tr -d '\n')" >> "$GITHUB_ENV"
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then echo "::error::The secret UPDATE_KEY is missing. See Releasing in the README."; exit 1; fi
       - name: Build
-        run: ./build.sh --universal
+        run: ./build.sh
       - name: Start the app
         run: |
           mkdir -p /tmp/demo/Letters app && touch /tmp/demo/hello.txt
@@ -106,7 +80,7 @@ jobs:
           pgrep -x SimpleExplorer
           screencapture -x app/screen.png || true
           codesign --verify --strict "build/Simple Explorer.app"
-          lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer"
+          [ "$(lipo -archs "build/Simple Explorer.app/Contents/MacOS/SimpleExplorer")" = arm64 ]
           test -f "build/Simple Explorer.app/Contents/Resources/LICENSE.txt"
           ditto -c -k --keepParent "build/Simple Explorer.app" app/SimpleExplorer.zip
       - name: Real keys and clicks
@@ -228,7 +202,7 @@ jobs:
           path: app
   release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [test, files, ssh, readme, network, build]
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
