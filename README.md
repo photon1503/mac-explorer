@@ -67,7 +67,8 @@ FITS and XISF images with their headers as columns:
 - Network shares: finds the servers in your network, connects by address (`smb://server/share` or `\\server\share`)
 - iCloud Drive, Google Drive, OneDrive, Nextcloud and other cloud drives in the folder tree
 - Eject for disks and shares
-- Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop
+- Open with, Move to, Copy to, Zip, Extract, Share, Email, AirDrop, WhatsApp
+- Email opens the mail app you choose: Outlook, Apple Mail, Thunderbird or another
 - Undo for moves and renames; deleted and replaced files go to the Trash
   (most network shares have none: there the app asks before it deletes for good)
 
@@ -120,6 +121,12 @@ In the viewer, zoom with a mouse wheel, a pinch or a double-click, and move by d
 - Reads all number formats, FITS packed with Rice or GZIP (`fpack`), and XISF packed with zlib or LZ4. XISF packed with Zstandard, and FITS packed with HCOMPRESS or PLIO, show their header only.
 - Shows the first image of a file. Raw images of color cameras appear gray, as they are not debayered.
 - Images on servers and in zip files have columns and a viewer, but no picture as icon. The preview fetches them up to 150 MB.
+
+## Email and WhatsApp
+
+**Email** on the Share tab opens the mail app of macOS. To use another one, choose it with **Mail app** next to it. The app gets the files and starts a new mail with them, if it can; folders are zipped first.
+
+**WhatsApp** appears on the Share tab and in the Share list when it is installed. It has no way to take files from other apps, so they are copied and WhatsApp opens: choose a chat and press ⌘V.
 
 ## Building
 

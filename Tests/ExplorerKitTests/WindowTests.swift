@@ -571,6 +571,27 @@ final class WindowTests: WindowCase {
         func f(_ n: String, _ s: Int64, _ t: Double) -> FileItem { FileItem(url: at(n), name: n, isFolder: false, isPackage: false, isLink: false, isHidden: false, size: s, modified: Date(timeIntervalSince1970: t), type: "") }
         XCTAssertEqual(ExplorerViewController.different([f("a", 1, 100), f("b", 1, 100), f("c", 1, 100), f("d", 1, 100)], from: [f("a", 1, 101), f("b", 2, 100), f("c", 5, 50), f("d", 5, 500)]), [1, 2])
     }
+    /// With small apps that write down what they are given.
+    func testMailAppAndWhatsApp() throws {
+        func app(_ name: String) throws -> URL {
+            let u = at("\(name).app"), log = at("\(name).log").path
+            try Operations.run("/usr/bin/osacompile", ["-o", u.path, "-e", "on open f\nrepeat with x in f\ndo shell script \"echo \" & quoted form of (POSIX path of x) & \" >> \" & quoted form of \"\(log)\"\nend repeat\nend open", "-e", "on run\ndo shell script \"echo started >> \" & quoted form of \"\(log)\"\nend run"], in: dir); return u
+        }
+        func log(_ n: String) -> String { (try? String(contentsOf: at("\(n).log"), encoding: .utf8)) ?? "" }
+        let post = try app("Post"), chat = try app("Chat"), real = Send.whatsApp; Send.whatsApp = { chat }; defer { Send.whatsApp = real }
+        XCTAssertEqual(Send.mailApp(vc.defaults)?.lastPathComponent, "Mail.app", "as macOS"); print("REAL mail apps:", vc.makeMailAppMenu().items.map(\.title))
+        let i = NSMenuItem(); i.representedObject = post; vc.mailAppPicked(i); XCTAssertEqual(Send.mailApp(vc.defaults)?.path, post.path); XCTAssertEqual(vc.makeMailAppMenu().items.filter { $0.state == .on }.map(\.title), ["Post"])
+        select("notes.txt"); vc.emailItems(nil); wait("mail") { log("Post").contains("/Documents/notes.txt") }
+        // A folder goes as a zip file.
+        select("Letters"); vc.emailItems(nil); wait("folder") { log("Post").contains("/Letters.zip") }; XCTAssertFalse(Operations.exists(at("Documents/Letters.zip")))
+        XCTAssertTrue(Send.mustPack(at("x.eml"), mail: true)); XCTAssertFalse(Send.mustPack(at("x.eml"), mail: false))
+        // In the share list, too.
+        let list = vc.sharingServicePicker(NSSharingServicePicker(items: []), sharingServicesForItems: [at("Documents/notes.txt")], proposedSharingServices: []); XCTAssertEqual(list.map(\.title), ["Post", "Chat"])
+        select("notes.txt"); NSPasteboard.general.clearContents(); answers = [1]; vc.whatsAppItems(nil); XCTAssertNil(NSPasteboard.general.string(forType: .fileURL), "cancelled")
+        answers = [0]; vc.whatsAppItems(nil); wait("chat") { log("Chat").contains("started") }; let on = NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL]; XCTAssertEqual(on?.map(\.lastPathComponent), ["notes.txt"])
+        let n = asked.count; vc.whatsAppItems(nil); XCTAssertEqual(asked.count, n, "explained once")
+        vc.mailAppPicked(NSMenuItem()); XCTAssertEqual(Send.mailApp(vc.defaults)?.lastPathComponent, "Mail.app")
+    }
     func testManyFiles() {
         for i in 0..<3000 { put("many/f\(i).txt", "") }
         let t = Date(); vc.open(at("many")); wait { self.vc.items.count == 3000 }; print("3000 FILES", Date().timeIntervalSince(t))

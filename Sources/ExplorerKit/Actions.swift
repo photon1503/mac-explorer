@@ -174,14 +174,13 @@ extension ExplorerViewController: NSMenuItemValidation, NSMenuDelegate, NSSearch
     // MARK: Sharing
     @objc func shareItems(_ sender: Any?) {
         let v = sender as? NSView ?? listView
-        NSSharingServicePicker(items: selection.map(\.url)).show(relativeTo: v.bounds, of: v, preferredEdge: .minY)
+        let p = NSSharingServicePicker(items: selection.map(\.url)); p.delegate = self; p.show(relativeTo: v.bounds, of: v, preferredEdge: .minY)
     }
     private func share(_ name: NSSharingService.Name, _ what: String) {
         let files = selection.map(\.url)
         guard let s = NSSharingService(named: name), s.canPerform(withItems: files) else { _ = ask("\(what) is not available for these items.", "", ["OK"], false); return }
         s.perform(withItems: files)
     }
-    @objc func emailItems(_ sender: Any?) { share(.composeEmail, "Email") }
     @objc func airDropItems(_ sender: Any?) { share(.sendViaAirDrop, "AirDrop") }
     var zips: [URL] { selection.filter { $0.name.lowercased().hasSuffix(".zip") }.map(\.url) }
     @objc func zipItems(_ sender: Any?) {

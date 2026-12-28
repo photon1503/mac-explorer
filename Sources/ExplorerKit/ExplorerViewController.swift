@@ -195,6 +195,8 @@ public final class ExplorerViewController: NSViewController {
                 .large(B(title: "Share", symbol: "square.and.arrow.up", color: blue, tip: "Share with an app", action: #selector(shareItems(_:)), on: here)),
                 .large(B(title: "Email", symbol: "envelope", color: blue, tip: "New mail with these files", action: #selector(emailItems(_:)), on: here)),
                 .large(B(title: "AirDrop", symbol: "dot.radiowaves.left.and.right", color: blue, tip: "Send with AirDrop", action: #selector(airDropItems(_:)), on: here)),
+                .small((Send.whatsApp() == nil ? [] : [B(title: "WhatsApp", symbol: "bubble.left", color: blue, tip: "Copy these files and open WhatsApp, to paste them into a chat", action: #selector(whatsAppItems(_:)), on: here)])
+                    + [B(title: "Mail app", symbol: "envelope.badge", color: dim, tip: "Choose the app that Email opens", action: #selector(mailAppMenu(_:)), menu: true)]),
             ]),
             .init(title: "Compress", parts: [
                 .large(B(title: "Zip", symbol: "doc.zipper", color: gold, tip: "Put into a zip file", action: #selector(zipItems(_:)), on: { [unowned self] in self.active.hasLocal && self.active.canWrite })),
