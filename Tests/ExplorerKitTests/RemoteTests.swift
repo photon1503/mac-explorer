@@ -246,6 +246,13 @@ final class RemoteTests: RemoteCase {
         vc.open(far("Documents")); wait { self.vc.items.count == 6 }; vc.togglePreview(nil); select("notes.txt")
         wait("preview") { (self.vc.preview.previewItem as? NSURL)?.lastPathComponent == "notes.txt" }; vc.togglePreview(nil)
     }
+    func testImagesOfTheSkyOnTheServer() throws {
+        try FileManager.default.createDirectory(at: at("Astro"), withIntermediateDirectories: true)
+        for n in ["ext.fits", "rice16.fits.fz", "lz4.xisf"] { try FileManager.default.copyItem(at: fixture(n), to: at("Astro/" + n)) }
+        vc.open(far("Astro")); wait { self.vc.items.count == 3 }
+        wait("headers") { self.vc.items.map { self.vc.text(of: $0, in: "fits:OBJECT") } == ["NGC 7000", "M 31", "M 31"] }; XCTAssertEqual(vc.items.map { vc.text(of: $0, in: "fits:SIZE") }, ["120 × 90", "120 × 90", "120 × 90"])
+        vc.togglePreview(nil); select("lz4.xisf"); wait("preview") { self.vc.astroView.picture?.width == 120 }; vc.togglePreview(nil)
+    }
     func testNoSecondQuestionAfterGivingUp() {
         replies = [nil, nil, nil, nil]
         // The window becomes active again when the question closes.
