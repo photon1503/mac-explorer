@@ -248,6 +248,7 @@ final class WindowTests: WindowCase {
     func testLookIntoAZip() throws {
         put("Documents/pack/Letters/deep/a.txt", "inside"); put("Documents/pack/Größe.txt", "umlaut"); put("Documents/pack/photo.jpg", String(repeating: "p", count: 300_000)); put("Documents/pack/inner/x.txt", "nested")
         XCTAssertNil(Operations.zip([at("Documents/pack/inner")], in: at("Documents/pack")).error); XCTAssertNil(Operations.zip([at("Documents/pack")], in: at("Documents")).error)
+        vc.toggleHidden(nil) // the temporary folder is below a hidden one
         vc.refresh(nil); wait { self.vc.items.contains { $0.name == "pack.zip" } }; select("pack.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["pack"] }
         XCTAssertTrue(vc.isZip); XCTAssertEqual(vc.pathBar.crumbs.last?.title, "pack.zip"); vc.openRow(0); wait { self.vc.items.count == 5 }; settle()
         XCTAssertEqual(vc.items.map(\.name), ["inner", "Letters", "Größe.txt", "inner.zip", "photo.jpg"]); select("Größe.txt"); settle(); picture("zip")
@@ -267,7 +268,6 @@ final class WindowTests: WindowCase {
         select("inner.zip"); vc.openSelection(nil); wait { self.vc.items.map(\.name) == ["inner"] && self.vc.tabTitle.hasSuffix("pack.zip/pack/inner.zip") }; XCTAssertEqual(vc.pathBar.crumbs.map(\.title), ["inner.zip"]); XCTAssertEqual(Zip.lasting(vc.folder).path, at("Documents").path)
         vc.goUp(nil); wait { self.vc.selection.first?.name == "inner.zip" }; XCTAssertEqual(vc.folder.path, zip.path)
         // The tree still marks the folder that the zip is in, and a click there leads out.
-        vc.toggleHidden(nil) // the temporary folder is below a hidden one
         wait("tree") { (self.vc.tree.outline.item(atRow: self.vc.tree.outline.selectedRow) as? TreeNode)?.url.path == self.at("Documents").path }; XCTAssertFalse(vc.tree.isOpen(at("Documents")))
         vc.goUp(nil); vc.goUp(nil); wait { self.vc.selection.first?.name == "pack.zip" }; XCTAssertFalse(vc.isZip); vc.typed(zip.path + "/photo.jpg"); wait { self.vc.selection.first?.name == "photo.jpg" }
         // All of it, beside the zip.
